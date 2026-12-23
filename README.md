@@ -21,16 +21,14 @@ here for the search that runs for an hour rather than for two minutes.
 
 The third one is the newest and needs a sentence of justification, because the first two already
 generate a timetable. They generate it *in a browser tab*, one faculty at a time, on a budget the
-panel caps at two minutes — and the browser solver converges: it returns the same schedule at nine
-minutes as at five, with 22.8 million moves in between buying nothing
-([`TIMETABLE-GENERATION.md`](./timetable-ui/TIMETABLE-GENERATION.md) §8). A deanery willing to leave
-a machine running overnight had nowhere to spend the time. `timetable-generator/` is where it spends
-it: the same nine Π terms, the same hard rules, the same independent validator, a search built out of
-large neighbourhoods that do not run out of moves, and the whole university schedulable at once
-rather than one faculty around the others. Measured against the browser solver on one host at one
-clock, thirty seconds each: a **perfect schedule** — no hard violations, no windows, no mixed days —
-at every size up to 1 600 class sessions, and soft 16 at 12 800 where the browser solver is at
-10 764. Given an hour instead of thirty seconds it reaches 8.
+panel caps at two minutes. `timetable-generator/` takes the same nine Π terms, the same hard rules, the
+same independent validator and — since December 2026 — the same search method, **GC-ALNS**, to what a tab
+cannot serve: the whole university schedulable at once rather than one faculty around the others, for as
+long as it is given, on every core. In thirty seconds on two cores it places 10 325 classes of a
+university shaped like this one with no violation and about 250 windows; the search it used before left
+578 ([`STUDY.md`](./timetable-generator/STUDY.md) §10). In the tab the same change left between 2 and 33
+windows on a faculty where there had been between 38 and 377
+([`TIMETABLE-GENERATION.md`](./timetable-ui/TIMETABLE-GENERATION.md) §8).
 
 ---
 
@@ -305,11 +303,11 @@ self-service registration works from the first start rather than after an edit t
 | [`timetable-ui/WORKLOAD-GENERATION.md`](./timetable-ui/WORKLOAD-GENERATION.md) | assigning lecturers to working curriculum items: constraint semantics, the three passes, complexity, a worked example, and what is and isn't guaranteed |
 | [`timetable-ui/scripts/workload-bench/README.md`](./timetable-ui/scripts/workload-bench/README.md) | the benchmark behind that algorithm — 48 synthetic department instances, how they are sized from the statutory 600-hour ceiling, every metric defined, and the before-and-after of the optimisation |
 | [`timetable-ui/TIMETABLE-GENERATION.md`](./timetable-ui/TIMETABLE-GENERATION.md) | the UCTP solver: objective function, data structures, per-phase pseudocode, every parameter, the worker portfolio, a traced example, complexity, and the code map |
-| [`timetable-ui/SOLVER-OPTIMISATION.md`](./timetable-ui/SOLVER-OPTIMISATION.md) | the study that produced the current solver — what was wrong with the old search, what replaced it, how it scales, and the seven mechanisms that were built and rejected on measurement |
+| [`timetable-ui/SOLVER-OPTIMISATION.md`](./timetable-ui/SOLVER-OPTIMISATION.md) | the study behind the solver's previous search — what was wrong with the one before it, how it scaled, the seven mechanisms that were built and rejected on measurement, and what replaced it in turn |
 | [`timetable-ui/scripts/timetable-bench/README.md`](./timetable-ui/scripts/timetable-bench/README.md) | the benchmark behind the solver — why the instances are built backwards around a hidden feasible schedule, the independent scorer, and how to re-run the whole study |
-| [`timetable-generator/README.md`](./timetable-generator/README.md) | the C++ solver and its desktop application — why the browser solver's convergence is the reason it exists, the bitmask time algebra the objective is built from, the per-(entity, day) delta evaluation, the seven neighbourhoods and the bandit that weighs them by reward per unit of work, the exact-relaxation permutation operator and the conflict-graph clusters it aims at, the three-level escape that replaces a perturbation, the four generation options, and the measured results against the same benchmark and the same independent validator |
-| [`timetable-generator/ALGORITHM.md`](./timetable-generator/ALGORITHM.md) | the same search stated formally — sets, decision variables, the nine Π terms as numbered equations, the separability lemma the delta evaluation rests on, pseudocode for construction and every neighbourhood, the complexity of each, a parameter table saying how each default was chosen, and the invariants the code enforces |
-| [`timetable-generator/STUDY.md`](./timetable-generator/STUDY.md) | what was measured and what came out — the head-to-head, the ablation, what an hour buys, the run-to-run variance that invalidates single-run comparisons, and the six mechanisms that were built and rejected on measurement |
+| [`timetable-generator/README.md`](./timetable-generator/README.md) | the C++ solver and its desktop application — what it does that the tab does not, the bitmask time algebra the objective is built from, the per-(entity, day) delta evaluation, GC-ALNS and the portfolio search it replaced, the exact-relaxation permutation operator and the conflict-graph clusters both aim at, the four generation options, and the measured results against the same benchmark and the same independent validator |
+| [`timetable-generator/ALGORITHM.md`](./timetable-generator/ALGORITHM.md) | the same search stated formally — sets, decision variables, the nine Π terms as numbered equations, the separability lemma the delta evaluation rests on, pseudocode for construction and every neighbourhood of both searches, the complexity of each, parameter tables saying how each default was chosen, and the invariants the code enforces |
+| [`timetable-generator/STUDY.md`](./timetable-generator/STUDY.md) | what was measured and what came out — the head-to-head, the ablation, what an hour buys, the run-to-run variance that invalidates single-run comparisons, the six mechanisms that were built and rejected on measurement, and the experiment that made GC-ALNS the default |
 | [`timetable-generator/WRITING.md`](./timetable-generator/WRITING.md) | for turning the above into an article — which claim rests on which experiment, what may not be claimed, the statistics the sample size does and does not support, related work to position against, and the commands that regenerate every number and figure |
 | [`timetable-ui/CURRICULUM-PDF.md`](./timetable-ui/CURRICULUM-PDF.md) | the printable curriculum — which of its parts are required by the Закон України «Про вищу освіту» and which are settled practice, the compliance checks it carries, and what the data model cannot yet fill in |
 | [`timetable-ui/WORKING-CURRICULUM-PDF.md`](./timetable-ui/WORKING-CURRICULUM-PDF.md) | the printable working curriculum — why it has no legal footing at all since 1993, what institutional practice actually puts in one, and how department teaching hours are projected from it |
@@ -346,8 +344,8 @@ on plain objects. The timetable solver additionally
 runs in Web Workers — several at once on different seeds, best answer wins — because it is a search
 with a time budget rather than a computation.
 
-**The desktop generator holds a second, longer search over the same problem.** Not a rewrite of the
-browser one and not a replacement for it: the tab is where a deanery generates a розклад in a
+**The desktop generator runs the same method over the same problem, longer and wider.** It is not a
+replacement for the browser's: the tab is where a deanery generates a розклад in a
 minute, and it stays there. `timetable-generator/` is for the case the tab cannot serve — an hour or
 a night rather than two minutes, and every faculty at once rather than one around the others. Its
 core is C++20 with no Qt in it at all, so the same code that runs behind the window runs headless
@@ -360,7 +358,9 @@ database's own constraint semantics. The one time that harness was pointed at th
 quadratic in the search and a class of constraint breach nobody had noticed.
 `timetable-ui/scripts/timetable-bench` now does the same for the timetable solver, on instances built
 around a hidden feasible schedule so that a perfect answer is known to exist; pointing it at the code
-found that the search was reaching a local optimum in its first iteration and never moving again.
+found that the search was reaching a local optimum in its first iteration and never moving again. A second
+family of instances, shaped like this university's faculties, later found what the first could not show:
+that the search which replaced it still left hundreds of windows on a large faculty.
 The C++ solver is measured against **that same harness and that same validator** — imported rather
 than copied, so a scorer that drifted would not quietly make the comparison flattering — which is the
 only reason the two sets of numbers can be put in one table.

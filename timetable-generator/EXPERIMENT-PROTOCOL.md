@@ -1,5 +1,9 @@
 # The experiment protocol
 
+> **Written for the portfolio search.** Since December 2026 the default is GC-ALNS, so every command here needs
+> `--engine lahc` (for `bench/run.sh`, `--extra "--engine lahc …"`), and the ladder itself applies unchanged to
+> an idea about GC-ALNS. Read `FINDINGS.md` §11 before choosing one.
+
 How to test the ideas in [`OPTIMIZATION-IDEAS.md`](OPTIMIZATION-IDEAS.md) and
 [`STAGNATION-ESCAPE.md`](STAGNATION-ESCAPE.md) — written as **operating instructions for an
 automated campaign**: an agent (possibly a much cheaper model than the one that wrote these files)

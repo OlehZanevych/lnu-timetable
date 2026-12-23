@@ -24,7 +24,7 @@ for sd in 11 22 33 44 55 66; do
       kick) extra="--no-recombine --no-restart-fresh";;
       pop)  extra="--recombine --no-restart-fresh";;
     esac
-    build/timetable-solve --instance "$INST" --time "$TIME" --threads 2 --quiet --seed "$sd" \
+    build/timetable-solve --instance "$INST" --time "$TIME" --threads 2 --quiet --seed "$sd" --engine lahc \
       $extra --out /tmp/arm.json > /tmp/arm.sum
     python3 - "$arm" "$sd" "$OUT" << 'PY'
 import json, sys

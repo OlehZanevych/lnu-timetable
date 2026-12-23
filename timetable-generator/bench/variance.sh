@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 INST=${1:-bench/instances/n12800-s1.json.gz}
 TIME=${2:-180000}
 for sd in 11 22 33 44 55 66; do
-  build/timetable-solve --instance "$INST" --time "$TIME" --threads 2 --quiet --seed "$sd" \
+  build/timetable-solve --instance "$INST" --time "$TIME" --threads 2 --quiet --seed "$sd" --engine "${ENGINE:-lahc}" \
     --out /tmp/var.json > /tmp/var.sum
   python3 -c "
 import json

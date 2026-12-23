@@ -4,8 +4,9 @@ The faculty page's **«Формування розкладу»** tab (`/faculty/
 whole weekly schedule by itself. This document describes what it solves, what it is allowed to
 touch, the algorithm in full detail, and where it stops short.
 
-The solver is `src/app/timetable-solver.ts` — pure TypeScript, no Angular, no GraphQL, no I/O, so it
-can be unit-tested against plain objects and run under Node as easily as in the browser. It runs in
+The solver is `src/app/timetable-solver.ts` and the search it runs, `src/app/timetable-gc-alns.ts` —
+pure TypeScript, no Angular, no GraphQL, no I/O, so it can be unit-tested against plain objects and run
+under Node as easily as in the browser. It runs in
 a **Web Worker** (`src/app/timetable-solver.worker.ts`), because the search is a tight synchronous
 loop with no natural yield point and would otherwise freeze the page for exactly as long as the
 progress modal is supposed to be animating. `faculty-timetable-list.ts` maps the loaded data into
@@ -211,7 +212,7 @@ hard-above-soft.
    break is not a window; a skipped пара is exactly one.
 
 3. **The incumbent is compared lexicographically.** `f(σ)` is computed exactly as in Eq. (1), but
-   the *best-so-far* is chosen by `(hard, cost)` — where `hard` is `Π₁..Π₆`, every term a schedule
+   the *best-so-far* is chosen by `(unplaced, hard, f)` — where `hard` is `Π₁..Π₆`, every term a schedule
    has to satisfy to be usable at all — rather than by one number alone. Because Π₇/Π₈ are
    aggregates over the whole faculty, they grow much larger than the conflict counts, and squaring
    them would eventually make `f` prefer a schedule with a lecturer clash and fewer windows — never
@@ -220,19 +221,19 @@ hard-above-soft.
    times a whole group clash.) Fewer hard violations therefore always wins the incumbent, whatever
    it costs in comfort.
 
+   `unplaced` comes first because a class with no place appears in no Π term at all.
+
    The *acceptance* test is the one place this ordering is deliberately not absolute: there a hard
-   violation is priced, finitely, at `hardWeight` (§5.5). An absolute rank there would forbid the
+   violation is priced, finitely, at λ (§5.4). An absolute rank there would forbid the
    intermediate states through which a stuck violation is repaired, which was measured to matter —
    the two decisions are separate on purpose.
 
-4. **The search is not the paper's.** The construction, the objective, the neighbourhoods and the
-   adaptive-intensity idea come from the article; the loop that drives them no longer does. The
-   article's two-phase local search — descend to a fixpoint, re-measure, reduce windows, perturb on
-   stagnation — was implemented here first, then measured, and the measurement was that the descent
-   reaches its local optimum in the first iteration and is inert forever after (§5.10). What runs now
-   is a move-level stochastic local search under late acceptance, which is the shape the current
-   timetabling results use. §5 describes it; §5.10 says exactly what was replaced and on what
-   evidence.
+4. **The search is not the paper's.** The construction and the objective come from the article; the
+   loop that drives them does not. The article's two-phase local search was implemented here first,
+   then measured, and turned out to be inert after its first iteration; what replaced it, a
+   late-acceptance walk over single moves, converged and stopped. What runs now is GC-ALNS, an adaptive
+   large neighbourhood search (§5). §5.10 says what each of the others was, and on what evidence it
+   went.
 
 ---
 
@@ -346,10 +347,10 @@ A placement that breaks any of these is never even considered:
 | the room must be one the workload allows | `lecturer_workload_rooms` ∪ `lecturer_workload_room_groups` | `gene.rooms`, built once |
 | a class held in an abstract room, or online, gets no room at all | `abstract_rooms` / `lecturer_workload_online_classes` | `gene.rooms = [-1]`, built once |
 | the start time must belong to the workload's own grid of bells | `lecturer_workloads.class_start_time_set_id` | `gene.slots`, built once |
-| the class must not start before `NOT_BEFORE` | the three `*_timetable_constraints` tables | `gene.slots` (people) / `placementAllowed` (rooms) |
+| the class must not start before `NOT_BEFORE` | the three `*_timetable_constraints` tables | `gene.slots` (people) / `roomTimeAllowed` (rooms) |
 | the class must not end after `NOT_AFTER` | ” | ” |
 | the class must not overlap an `UNAVAILABLE` window | ” | ” |
-| the subject must not exceed `MAX_CLASSES_PER_DAY` | ” | `placementAllowed`, per candidate |
+| the subject must not exceed `MAX_CLASSES_PER_DAY` | ” | `personCap` / `roomCap`, per candidate and again per finished set |
 | an immovable class stays exactly where it is | locked entries, external entries | never in `movable` |
 
 Two of these need care.
@@ -362,7 +363,9 @@ weeks and `NUMERATOR`/`DENOMINATOR` in one each, so the cap has to hold for (`WE
 `NUMERATOR`) and for (`WEEKLY` + `DENOMINATOR`) *separately* — counting all three together would
 reject a legal timetable that merely alternates two classes in one slot. This is also why the cap
 cannot live in the static domain: it depends on where everything else currently sits, so it is
-re-checked on every candidate placement (`dayLoadExceeds`).
+re-checked on every candidate placement (`capExceeded`) — and once more for the whole set when an
+operator has put several classes back, because it is a property of the set: classes that each passed on
+their own can break it together.
 
 Note what is *not* in that table: an abstract room's capacity. It is Π₆, not a filter, because a
 shared place is over capacity as a function of everything else in it at that instant, and refusing
@@ -468,8 +471,8 @@ moves. `travelMatrix` is interned the same way — a flat `Int32Array` indexed `
 figure, or the commute.
 
 `anyRoom` exists for one measured reason. A class naming no room has the whole faculty as its domain
-— 1,620 rooms on the largest instance measured — so a linear membership test made every swap attempt
-O(rooms), and held the search to 2,285 moves/s at n=31,000 against 13,000/s at n=12,800. Such a class
+— 1,620 rooms on the largest instance measured — so a linear membership test makes every exchange
+O(rooms), which once held the search to a sixth of its throughput at n = 31,000. Such a class
 needs no scan at all: the only question is whether the room belongs to this faculty, which is one
 array read into `isFacultyRoom`.
 
@@ -489,8 +492,9 @@ scheduled does get a gene — an immovable one, pinned to its existing placement
 those, which is what guarantees a locked requirement produces no write.
 
 `slots` is packed as `day · 100000 + parity · 10000 + timeIdx` into an `Int32Array` — a typed array
-because it is scanned in the innermost loop of the search and this keeps it contiguous and free of
-per-element boxing.
+because that keeps it contiguous and free of per-element boxing. The search unpacks it once, into five
+parallel arrays (day, bell, parity and the two words of the class's mask there, §4.6), so its innermost
+loop decodes nothing.
 
 ### 4.2 ScheduleIndex
 
@@ -505,31 +509,17 @@ lecBuckets[ℓ · 8 + d]   grpBuckets[g · 8 + d]   roomBuckets[a · 8 + d]   ab
 reason the entity exists. What is asked of those buckets is the opposite question (§1.2, Π₆).
 
 The stride is 8 rather than 7 so that `d` (1…7) can be used directly with no arithmetic; index 0 is
-never written. Three operations maintain them, and only three:
+never written. `place` is the only way a placement ever changes, which is why an index can never drift
+out of step with the genes. Lists rather than the article's counters, because a conflict here is an
+interval overlap rather than an equality of slot numbers (§1.3).
 
-- `indexInsert(i)` / `indexRemove(i)` — push/splice the gene into every bucket it belongs to:
-  `|lecturers| + |groups|`, plus its room *or* its shared place, and neither when it is online;
-- `place(i, day, timeIdx, parity, room)` — remove, mutate the gene, insert. This is the **only**
-  way a placement ever changes, which is why the index can never drift out of step with the genes.
-
-Lists rather than the article's counters, because a conflict here is an interval overlap rather than
-an equality of slot numbers (§1.3). The lists are short — one lecturer's classes on one day, rarely
-more than six — so the linear scan inside them is cheaper than the bookkeeping a smarter structure
-would need.
-
-The overlap of a candidate placement is the article's Eq. (2), interval-aware:
-
-```
-ov(i) = Σ_{ℓ ∈ lecturers(i)} |{ j ∈ lec[ℓ][d] : j ≠ i ∧ weeksOverlap ∧ timesOverlap }|
-      + Σ_{g ∈ groups(i)}    |{ j ∈ grp[g][d] : … }|
-      +                      |{ j ∈ room[a][d] : … }|
-```
-
-`clashesIn(bucket, self, start, end, parity)` is the inner sum, and it is what the live code calls:
-`scanBest` accumulates it over a candidate's lecturers, groups and room, and `tryTargetedSwap` uses
-it to find who is occupying the placement it wants.
-
-A class in no room contests no room: `room = -1` simply contributes nothing to the sum.
+**There are two such indexes, on purpose.** The one in `timetable-solver.ts` exists to measure and to
+report: `measure()` walks it and computes all nine Π from their definitions, with intervals and sorts.
+The one in `timetable-gc-alns.ts` exists to be fast: lecturers and groups share one index space
+(*people*), each bucket caches its statistics, and only the buckets a candidate touched are recomputed.
+The two share no arithmetic, and the figures a user sees come from the first — so a mistake in the fast
+one shows up as a disagreement instead of as a good result. The benchmark's validator (§12.1) is a third
+implementation again.
 
 ### 4.3 Domains
 
@@ -570,497 +560,282 @@ so the hot path is `timeAllowed(rules, start, end)`: two comparisons plus one pa
 array that is empty for almost every subject. Resolving once is what makes it affordable to check
 the rules on every candidate placement rather than only on the final schedule.
 
-### 4.5 Snapshots, counters, RNG
+### 4.5 Snapshots and RNG
 
 - **`Snapshot`** — four typed arrays (`Int16Array day`, `Int32Array timeIdx`, `Int32Array room`,
-  `Int8Array parity`) of length `movableCount`. Taking one is a flat copy of four numbers per
+  `Int8Array parity`) over the genes. Taking one is a flat copy of four numbers per
   requirement gene; restoring one is a `place` call per *movable* gene (a locked one is skipped —
-  it never moved). The incumbent is kept as a snapshot rather than as a second index, so "best so
-  far" costs no bookkeeping during the search. `snapshotInto` writes into the existing arrays rather
-  than allocating: on a good run the incumbent is replaced on most of the early moves, and one
-  allocation per improvement would be its own cost.
-- **`C`** — the twelve running counters the search actually steers by: the three conflict totals,
-  the two travel totals, the shared-place overflow, and windows and mixed days as their two *weekly*
-  sums rather than the rounded average the reported `Violations` carry (§5.4).
-- **`lahcHistory: Float64Array(L)`** — the late-acceptance history, the cost accepted L moves ago
-  (§5.5). A flat typed array indexed `moveCount mod L`; there is no queue and nothing is shifted.
+  it never moved). The incumbent is one of these, overwritten in place, so "best so far" costs no
+  bookkeeping during the search.
 - **`rnd`** — a seeded mulberry32. The same inputs and the same seed give the same schedule; the
   wall-clock budget is the only source of run-to-run variation.
+
+### 4.6 Time as a bitmask
+
+Bit *k* of a mask is the *k*-th distinct minute at which anything in the problem starts, and a class
+covers the bits that fall inside its interval. Then
+
+- two classes overlap **exactly** when their masks intersect: whichever starts later, its own start bit
+  lies inside the other;
+- the windows of a day are the uncovered *bell* bits between the first covered bit and the last — the
+  definition of §1.2 word for word, as `popcount(hull & ~covered & bells)`.
+
+Durations and the two interleaved grids need no special case, and both questions the search asks
+millions of times a second are a few integer instructions. A mask is two 32-bit words, because that is
+what JavaScript's integers are: 64 distinct start times. The database has 11. More than 64 is refused
+with an error rather than answered approximately.
 
 ---
 
 ## 5. The algorithm
 
+The search is **GC-ALNS**: an adaptive large neighbourhood search whose operators are built to close
+windows. It lives in `src/app/timetable-gc-alns.ts` and knows nothing about faculties — it sees flat
+arrays of classes, slots, rooms and caps. `timetable-solver.ts` is the other half: it builds those
+arrays (§2–§4), runs the search, re-measures the answer and turns it back into assignments.
+`timetable-generator/src/core/gc_alns.cpp` is the same method in C++, operator for operator.
+
 ### 5.1 Top level
 
 ```
 solveTimetable(problem, opts, onProgress, shouldStop):
-    build genes, domains, index                          # §4
+    build genes, domains, index                                  # §4
     emit(PREPARE)
-    construct()                                          # §5.2
-    best ← snapshot();  bestV ← measure();  bestF ← f(bestV)
-    emit(CONSTRUCT)
+    found ← runGcAlns(classes, slots, rooms, caps, opts)
+    restore(found.best);  V ← measure()                          # exact, and separately written
+    emit(DONE);  return assignments, V, unplaced, conflicts, history
 
-    rebuildCounters()                                    # §5.4
-    hardWeight   ← max(1e6, surrogate() · 0.02)          # §5.5
-    acceptedCost ← hard · hardWeight + surrogate()
-    lahcHistory  ← [acceptedCost] × L
-    bestHard, bestCost ← hard, acceptedCost
-
-    while iteration < maxIterations and not shouldStop():
-        every 1024th iteration: if now ≥ deadline: break
-        iteration ← iteration + 1
-
-        if hard > 0 and iteration − hotStamp > hotRefresh:      # §5.7
-            refreshHot();  hotStamp ← iteration
-        i ← (hard > 0 and rnd() < hotShare) ? a random hot gene
-                                            : a random movable gene
-        if i has no slot or no room domain: continue
-        moveCount ← moveCount + 1
-
-        if rnd() < swapRate:  tryTargetedSwap(i)                # §5.6
-        else:                 tryMove(i, a random slot of i, a random room of i)
-
-        lahcHistory[moveCount mod L] ← min(lahcHistory[moveCount mod L], acceptedCost)
-
-        if (hard, acceptedCost) < (bestHard, bestCost):         # lexicographic, §1.3
-            bestHard, bestCost ← hard, acceptedCost
-            snapshotInto(best);  sinceBest ← 0
-        else:
-            sinceBest ← sinceBest + 1
-
-        if hard = 0 and no windows and no mixed days: break     # f(σ) = 0
-
-        if sinceBest > stagnationLimit · 2000:                  # §5.8
-            emit(PERTURB);  perturb(0.10 … 0.20);  rebuildCounters()
-            acceptedCost ← hard · hardWeight + surrogate()
-            lahcHistory  ← [acceptedCost] × L;  sinceBest ← 0
-
-        every 4096th iteration, throttled to ~8/s: emit(REPAIR | WINDOWS)
-    restore(best)
-    emit(DONE)
-    return assignments, violations, unplaced, conflicts, history
+runGcAlns:
+    construct()                                                  # §5.2
+    λ  ← max(1e6, 0.02 · f̃);   T₀ ← startTemperature · f̃         # §5.4
+    until the deadline:
+        every 32nd draw:  T ← T₀ · cooling^(elapsed / budget)
+        pick an operator by its weight                           # §5.8
+        apply it: lift some classes, put them back               # §5.5–§5.7
+        if a rule is broken: undo;  continue
+        accept if Δ ≤ 0, else with probability exp(−Δ / T);  otherwise undo
+        keep the incumbent, by (unplaced, hard, f)
+        every 4 000 candidates: update the operator weights
+        every 50 000 candidates: rebuild the lists of defective days
 ```
 
-**An iteration is one move.** That is the single most important thing to know about this loop, and
-it is what every parameter in §6 has to be read against: `maxIterations` is 2 × 10⁹ because a
-30-second run does tens of millions of iterations, and `stagnationLimit · 2000` is 60,000 moves
-because that is the scale on which a stochastic move generator can be said to have stopped finding
-anything. §5.10 describes what an iteration used to be.
+A **candidate** here is not a move. It lifts anything from three classes to 0.55·√n of them — 6 at a
+hundred classes, 17 at a thousand, 62 at 12 800 — and re-inserts each at the best place it now has.
+One costs what some hundreds of single moves cost, and thirty seconds buy a few hundred thousand of
+them on a faculty.
 
-Two things about the loop are worth stating plainly. It keeps **one** solution, not a population —
-the part of the article that survives here is its objective, its construction and its
-neighbourhoods, not its crossover (§13 explains what adding one would involve). And the incumbent is
-only ever *replaced*, never degraded: the run ends with `restore(best)`, so it cannot return a
-schedule worse than the best point it passed through. The measure by which "best" is decided is
-`(hard, acceptedCost)` — see §5.5 for the one place that is not exactly `(hard, f)`.
+There is no perturbation, no restart and no tabu list. Those exist to get a search moving again once
+its acceptance rule has frozen; this one is told when the run ends and freezes then.
 
 ### 5.2 Construction — most-constrained-first greedy
 
-```
-construct():
-    for i in movable: unplace(i)
-    order ← movable sorted by  (|slots(i)| · |rooms(i)|) ascending,
-                          then (|lecturers(i)| + |groups(i)|) descending
-    for i in order:
-        best ← scanBest(i, wantWindows = true)                 # sampled room list
-        if best = null or best.overlap > 0:
-            full ← scanBest(i, wantWindows = true, wide = true)   # every room
-            if full has fewer conflicts: best ← full
-        if best ≠ null:
-            place(i, best)
-        else:
-            report i as unplaced
-            if i has a current placement that placementAllowed still accepts: put it back there
-```
+Classes go down in ascending order of `|slots| · |rooms|`, ties broken by the number of people in
+them and then at random, each at the best placement `scan` finds (§5.3). A requirement with one viable
+placement has to claim it before a requirement with a hundred takes it for a marginal gain — the
+saturation-degree idea behind DSATUR, on a domain size rather than a colour count.
 
-(That fallback re-checks only the *dynamic* rules — room time rules and per-day caps — not the
-gene's own slot domain, which the existing row satisfied when it was written. It cannot smuggle a
-bad placement into the database either way: restoring the current placement makes the block
-"unchanged", and `buildPlan` writes nothing for it. A class that is supposed to be roomless is put
-back roomless; only a class that is supposed to be *in* a room needs one restored.)
+A class nothing will take, because every admissible place is closed by a per-day cap or a room rule,
+goes back to the placement it had before the run when it had one that is still legal, and otherwise
+stays out. Unlike in the search this replaced, that is not final: a missing class is priced (§5.4) and
+has an operator of its own (§5.5).
 
-A requirement with one viable placement has to claim it before a requirement with a hundred takes it
-for a marginal gain. This is the saturation-degree idea behind DSATUR, which is where the timetabling
-literature's greedy heuristics come from, applied to the size of a domain rather than to a colour
-count. The tie-break sends the gene with the most people first, because it is the one whose
-placement constrains the most other genes.
-
-Unlike the article — whose initial population is uniformly random, with no repair — this run starts
-from a constructed schedule. With one individual instead of a population of twenty, a random start
-would spend a large part of the budget doing what the greedy pass does in one sweep. Construction
-alone typically clears most or all of Π₁/Π₂/Π₃; what it does not do is anything about comfort, so
-everything after it is soft-cost reduction with the occasional stuck violation to unpick. Feasibility
-is what greedy gives you cheaply; quality is what the rest of the run is for.
-
-**The two-stage scan is a measured compromise, not a refinement.** A single `scanBest` walks a
-bounded *sample* of the room domain (§5.3); only a class the sample could not place cleanly pays for
-a second, full scan. Doing it the other way round — a full scan always — is what made construction
-quadratic in the room count: 1.3 s at n = 3,200, 17.8 s at 12,800 and **123 s at 31,000**, two
-minutes of a budget before the search took its first move. With the sample and its gate, construction
-at n = 31,000 costs **4.6 s**. (Below `ROOM_SCAN_FULL_BELOW` the first scan is already a full one,
-so the second is the same scan from a second random offset — cheap, and it costs only the classes
-the first attempt could not place cleanly.)
-
-Note that the ordering is static — computed once from the domain sizes — rather than the dynamic
-saturation degree DSATUR recomputes after every colouring. Dynamic re-ranking was measurably not
-worth its cost here, because the local search that follows repairs exactly the mistakes a static
-order makes.
-
-### 5.3 The candidate scan — `scanBest`
-
-`scanBest` is now **construction's** instrument alone: the search loop does not call it, because a
-move that scans a whole domain costs what hundreds of sampled moves cost and buys less (§5.4). It
-still deserves reading, because how well the run starts is decided here.
+### 5.3 The scan, and what a gap is worth
 
 ```
-scanBest(i, wantWindows, avoid = -2, wide = false):
-    best ← null
-    offset ← random             # so ties are not always broken toward Monday
-    for each slot (day, time, parity) of gene i, starting at offset:
-        start, end ← time, time + duration(i)
-
-        peopleOverlap ← Σ clashes with i's lecturers and groups at (day, start, end, parity)
-        if best ≠ null and peopleOverlap > best.overlap: continue        # (P1)
-
-        roomOffset ← random
-        limit ← (wide or |rooms(i)| ≤ ROOM_SCAN_FULL_BELOW) ? |rooms(i)|
-                                                           : min(|rooms(i)|, ROOM_SAMPLE)
-        for `limit` rooms a of gene i, starting at roomOffset:
-            if a = avoid: continue
-            if not placementAllowed(i, day, start, end, parity, a): continue
-            overlap ← peopleOverlap + (a ≥ 0 ? clashes in room a : 0)
-            if best ≠ null and overlap > best.overlap: continue          # (P2)
-            windows ← (wantWindows and overlap = 0) ? windowCostAt(i, day) : 0
-            if overlap < best.overlap or (overlap = best.overlap and windows < best.windows):
-                best ← (day, time, parity, a, overlap, windows)
-            if overlap = 0 and not wantWindows: return best              # (E1)
-            if overlap = 0 and windows = 0: return best                  # (E2)
-    return best
+scan(i):  for every (day, bell, parity) of i's domain, from a random offset:
+              skip it if a per-day cap of i's people is full
+              base ← 10⁹ · clashes with i's people  +  gap prices
+              for every room of i's domain (or 96 random ones, above 256):
+                  score ← base + 10⁹ · clashes in the room + 10⁷ · unreachable pairs
+                  keep the cheapest
 ```
 
-- **(P1)** is the article's "timeslots where the lecturer already has conflicts are skipped as a
-  fast filter", generalised: if the people alone already clash more than the best full placement
-  found so far, no room can rescue this slot. It prunes the majority of the room loop on a loaded
-  instance.
-- **(P2)** is the same test one level down.
-- **(E1)/(E2)** are its "early termination when ov(i) = 0 is found".
-- The two random offsets matter more than they look. Without them every gene would prefer Monday's
-  first bell and the lowest-numbered room, and the greedy construction would pile the whole faculty
-  into the top-left corner of the week before the local search ever ran.
-- `ROOM_SAMPLE = 96` and `ROOM_SCAN_FULL_BELOW = 256` are the room candidate list. The gate is there
-  because sampling *hurts* where a full scan is affordable: at n = 3,200 (167 rooms) sampling made
-  the answer about 30% worse, while at n = 31,000 (1,620 rooms) the full scan was the 123 seconds
-  above. So the full scan stays wherever it is cheap, and the sample takes over only above the
-  threshold.
-- `avoid` defaults to `-2` rather than `-1`, because `-1` is a *real* room value — the entire room
-  domain of a class held in an abstract room or online — and "nothing to avoid" must not collide
-  with it.
-- `scanBest` returns `null` only when *every* admissible slot × room pair it looked at was rejected
-  by `placementAllowed` — that is, by a per-day cap or a room rule, since everything else was already
-  filtered into the domain.
+It does **not** stop at the first placement that costs nothing. A placement that *fills* a window costs
+less than nothing, and stopping early is how such a one gets passed over.
 
-`windowCostAt(i, day)` is the soft cost the gene would live inside on its own day:
+**Gap pricing.** `f` squares its counters, so one more half window of a kind costs β·(Π + ¼): the more
+there are, the dearer the next. The scan charges exactly that, re-read before every insertion:
 
 ```
-windowCostAt(i, d) = Σ_{ℓ ∈ lecturers(i)} (windowsIn(lec[ℓ][d], NUM) + windowsIn(lec[ℓ][d], DEN))
-                 + Σ_{g ∈ groups(i)}    ( 4 · (windowsIn(grp[g][d], NUM) + windowsIn(grp[g][d], DEN))
-                                        + 6 · (mixedIn(grp[g][d], NUM)  + mixedIn(grp[g][d], DEN)) )
+price of a lecturer's idle bell = β₇ · (2Π₇ + ½)      of a group's = β₈ · (2Π₈ + ½)
+price of a mixed day            = β₉ · (2Π₉ + ½)      (all in units of β₇ / 2)
 ```
 
-Everything is expressed in units of one *lecturer* window using the objective's own exchange rates —
-4 = β₈/β₇ = 20/5 and 6 = β₉/β₇ = 30/5 — so the local decision trades the three soft terms against
-each other exactly as `f` does. Π₉ is in here and not only in `measure` because a term the scan
-cannot see is a term the search only ever scores and never steers by: without it a class would be as
-happy to land on a group's campus day as on its online one.
+The weights the old scan used — 1 : 4 : 6, that is β₇ : β₈ : β₉ — are these at Π = 0. With two hundred
+lecturer windows and forty group windows they say a group's window is worth four of a lecturer's; the
+objective says four fifths of one. A scan that ranks by the wrong one of those undoes with every
+insertion what the acceptance test is trying to do.
 
-### 5.4 One move, evaluated incrementally
+**Why it is fast.** Time is a bitmask over the distinct start instants of the problem (§4.6), and each
+bucket caches the union of its classes' masks. "Does anybody clash here?" is one AND; "what would this
+do to the day's windows?" is a popcount. Only a bucket the mask already hits is ever walked, and not even
+then once the scan holds a clash-free placement, because one clash has lost whatever the rest is.
 
-Every Π is a sum over buckets, so a move only needs the buckets it *touches* recomputed. That is the
-whole of the rewrite, and the difference between a search that can afford one candidate per full
-`measure()` and one that can afford hundreds of thousands.
-
-The buckets a move of gene `i` touches are those of its lecturers, its groups, its room and its
-abstract room, on the day it leaves and the day it arrives — a handful, against the whole schedule.
-`collectTouched` gathers them, and `accumulate(±1)` adds or subtracts their per-bucket components
-(`bucketConf`, `bucketTrav`, `windowsIn`, `mixedIn`, `absBucketOver`) into the running counters `C`.
-So a candidate is: subtract the touched buckets, `place`, add them back, read the counters. A
-rejection is the same three steps in reverse, which is why the counters cannot drift — they are
-never *adjusted*, only recomputed for the small set of buckets whose contents changed.
-
-The per-bucket functions mirror the aggregate ones exactly: same predicates, same "both immovable is
-not our problem" skips. That duplication is deliberate and load-bearing — the moment the two
-disagree, the search steers by one number and the modal reports another.
-
-Two counters are kept in a form the reported `Violations` do not use. Windows and mixed days are held
-as their two *weekly* sums rather than as the rounded average, because rounding is not incrementally
-maintainable and a search steered by a rounded counter is blind to every move that shifts the total
-by less than a whole unit. The cost the search descends is therefore a **surrogate**:
+### 5.4 The cost, and accepting a worse one
 
 ```
-surrogate() = Σ_{i=1..6} β_i · C_i²  +  β₇ · ((lecWinN + lecWinD)/2)²
-                                     +  β₈ · ((grpWinN + grpWinD)/2)²
-                                     +  β₉ · ((grpMixN + grpMixD)/2)²
+cost = f̃ + λ · (hard + 8 · unplaced)            λ = max(1e6, 0.02 · f̃ after construction)
 ```
 
-— the same expression as Eq. (1) except that the three soft terms are not rounded first. The
-schedule that is finally returned is re-measured exactly by `measure()`, so **nothing that is
-reported was ever computed this way**.
+`f̃` is Eq. (1) with the three averaged terms left unrounded: a rounded counter hides every change
+smaller than a whole unit, which is most of them. Nothing reported is computed that way — the
+incumbent is chosen on the rounded `f`, and the returned timetable is re-measured by `measure()`.
 
-### 5.5 Acceptance — late acceptance, and the price of a hard violation
+A hard violation has a **finite, scale-free** price. An absolute rank forbids the passage through a
+worse state that repairing one usually needs: under it an n = 6 400 instance with a single stuck
+violation returned byte-identical results at 30, 60 and 120 seconds. A fixed number is a wall at
+n = 400 and a rounding error at 31 000. The incumbent is still lexicographic, so the price never buys
+a prettier timetable with a clash in it.
 
-A candidate is accepted when
+A class with no place at all appears in **no** Π term, so without the last summand every operator here
+would learn to empty the timetable.
 
-```
-cost = hard · hardWeight + surrogate()
-accept  ⇔  cost ≤ lahcHistory[moveCount mod L]  ∨  cost ≤ acceptedCost
-```
+**Simulated annealing on the budget.** A worse candidate passes with probability `exp(−Δ/T)`, and `T`
+falls geometrically from 3·10⁻³ of the constructed `f̃` to 3·10⁻⁵ of *that* — as a function of the
+share of the time budget that is gone. That is what makes one set of parameters serve ten seconds and
+two minutes, a fast laptop and a slow one: every run ends cold, and none goes cold early. It is also
+why the two earlier searches found temperature irrelevant and this one does not (§5.10).
 
-**Late Acceptance Hill Climbing**: a move is kept if it is no worse than the state accepted `L` moves
-ago, or no worse than the current one. It was chosen over simulated annealing for a blunt reason —
-temperature was measured to be *irrelevant* here (T₀ from 2.5 to 8,000 gave identical answers to
-three significant figures), because the search it was attached to never consulted it (§5.10). LAHC
-needs no temperature and no schedule: the history is the schedule.
+The price is that the budget is a promise. A run stopped half-way is still warm, and is worth less than
+a run given half the time (`timetable-generator/STUDY.md` §10.5 measures what is lost).
 
-After each attempt the history slot is *lowered* to the current accepted cost if it stands above it,
-and never raised. So the bar a move must clear only tightens as the run goes on, until a perturbation
-refills the whole array (§5.8).
+### 5.5 Ruin — what to lift
 
-**`L` is the dominant parameter, and its optimum is small and does not grow with the instance.**
-Measured at n = 3,200: soft 638 at L = 100 against 876 at L = 500 and 3,935 at L = 1,600. At
-n = 12,800: 4,508 at L = 100 against 23,366 at L = 500. (These are on the superseded window scale of
-§1.2 — both sides of each comparison were measured the same way, so the ranking holds, but the
-absolute figures are not those of §8.) The reading is that a long history lets the
-uphill drift outrun the descent, and the larger the instance the more damage that does — which is the
-opposite of the intuition that a bigger problem wants a longer memory. Default `lahcLength: 100`.
+Which classes are lifted *together* decides what can change, because a greedy re-insertion puts a class
+back where it was unless something that held it there has gone too. A seed class is drawn, seven times
+out of ten, from a day that has a defect in it.
 
-**`hardWeight` is finite on purpose, and scale-free on purpose.** The obvious encoding of "hard
-always wins" is `hard · 1e12`, an absolute rank. It does not work: repairing one stuck violation
-usually requires passing through a state with two, and under an absolute rank that state costs a
-trillion and is never accepted. Measured, an n = 6,400 instance with a single stuck violation returned
-byte-identical results at 30 s, 60 s **and** 120 s — the extra budget could not buy the one step it
-needed.
+| Selector | Lifts | Share |
+|---|---|---|
+| **two-day closure** | one person's classes on the defective day and on another of their days, plus what everyone in those classes has on the same two days | ½ |
+| one-day closure | the same over the one day | 1⁄12 |
+| gap buckets | every day-with-a-gap of the seed's people | 1⁄12 |
+| related | every class sharing a person with the seed | 1⁄12 |
+| one bucket | one person's one day | 1⁄12 |
+| community | part of one cluster of the class ↔ person graph (label propagation) | 1⁄12 |
+| uniform | anything | 1⁄12 |
+| rescue | an unplaced class, and what its people have on one day of its domain | 5 % while there is one |
 
-A *fixed* finite weight is wrong in the other direction. `f` is a sum of squared counters, so it grows
-with the square of the instance: 1e8 is an enormous penalty at n = 400 (f ≈ 1e5) and a rounding error
-at n = 31,000 (f ≈ 2e10). That is exactly what the measurements showed — best-in-class up to
-n = 12,800, then soft 57,584 at n = 31,000 against 9,343 for the scale-free version, because
-feasibility had stopped mattering to the search at all.
+Each is sampled down to the ruin size, drawn uniformly from 3 to 0.55·√n.
 
-So the weight is taken from the instance itself: `max(1e6, surrogate() · 0.02)`, evaluated once, on
-the constructed schedule. One hard violation then always costs about what a 2% swing in the whole
-soft cost costs — enough to dominate any single comfort move, finite enough to let the search walk
-through a worse state to repair a stuck one.
+**Why the closures.** A gap in one lecturer's Tuesday is usually held open by the groups in
+front of them, whose own Tuesdays are packed against other lecturers. Lift the lecturer alone and the
+groups hold every class where it was; lift one group and the lecturer does. The closure lifts
+all of them, and doing it over two days is what lets a class leave Tuesday altogether.
 
-The **incumbent** is not chosen this way. It is still lexicographic: fewer hard violations always
-wins, whatever it costs in windows (§1.3). Only the acceptance test is allowed to cross the cliff.
+What this is worth was measured in the desktop engine (`timetable-generator/STUDY.md` §10.4): without the
+two-day closure `f` is 29 % higher, without all four gap-directed parts — both closures, the pricing of §5.3
+and the block shift of §5.7 — 39 % higher. That is real and it is about a quarter of the improvement. The
+rest comes from the frame: neighbourhoods of a few dozen classes, accepted by a temperature that knows when
+the run ends. The pricing and the shift on their own were not resolved in eighteen paired runs.
 
-### 5.6 The neighbourhood — N1, a targeted N2, and an ejection chain
+**Rescue** exists because a day held at `MAX_CLASSES_PER_DAY` admits nothing until something leaves it,
+and no operator that lifts only *placed* classes would offer the missing one the room it made.
 
-Three move families. While the search is still descending, `chainRate: 0.15` of candidates are
-**ejection chains** (below); of the remainder, half are plain reassignments — `tryMove` with a slot
-and a room drawn uniformly from the gene's own domains — and half are targeted swaps.
+Classes go back most-people-first — the fewest bells everyone is free at — except that a class which
+came in unplaced goes before all of them. A class nothing will take returns to where it was.
 
-**The swap is targeted** (`tryTargetedSwap`). A reassignment cannot move a class into an occupied
-slot, so on a dense timetable the single-move neighbourhood is mostly blocked, which is exactly when
-a swap is the only way through — this is the "composite neighbourhood" every current result uses. But
-a *uniformly random* partner almost never admits the other's slot and room, so it is a cheap
-rejection rather than a candidate: raising the rate of random swaps to 0.5 raised the iteration count
-by 60% and made the answer worse. So the partner is chosen by what is actually in the way:
+### 5.6 Repack and permute
 
-```
-tryTargetedSwap(i):
-    pick a random slot and a random room from i's domains
-    if that room is -1: give up          # a roomless class has nobody to trade a room with
-    j ← the first movable class occupying that room at that time, in overlapping weeks
-    if there is none: tryMove(i, that placement)     # it was free after all
-    else:             trySwap(i, j)
-```
+**Repack** lifts one person's day (up to 16 classes), re-inserts it, and then tries up to 48 pairwise
+exchanges under the true cost.
 
-`trySwap` requires each gene's placement to be in the *other's* domain — both the packed slot and the
-room — applies the exchange, and re-checks `placementAllowed` for both afterwards, because
-`MAX_CLASSES_PER_DAY` is the one hard rule the domains do not carry and a swap can break it even
-though neither placement is new. The two halves are evaluated as **one** candidate against the
-acceptance test, since either half alone is usually worse than both. If it is rejected, or illegal,
-both genes go back.
+**Permute** takes up to 12 classes from the gap buckets or one community and asks which *permutation*
+of the placements they already hold is best. With all of them lifted, each (class, placement) cost
+reads independently, so that is an assignment problem, solved exactly by the Hungarian method; the
+coupling the relaxation ignores is then repaired by the same pairwise exchanges. An assignment that
+returns everybody to where they were is discarded: it costs exactly zero, would always be accepted, and
+would be most of what the operator did.
 
-The bucket bookkeeping is the union of the two moves' touched buckets, collected before either
-`place` runs — a swap whose two genes share a lecturer must not count that lecturer's day twice.
+### 5.7 Block shift
 
-With the partner chosen this way nearly every attempt is a real candidate, and the rate can be
-raised: the sweep put the best value between 0.4 and 0.6, rising with the size of the instance,
-because a denser timetable has more trading to do. `swapRate: 0.5`.
+Moving the one class next to a gap moves the gap to its other side. Closing it means moving everything
+between the gap and the edge of the day, so this operator does that: take a person with an idle bell,
+take the contiguous block before or after it (breaks of up to 40 minutes keep a block together; the
+first immovable class ends it), and slide each of its classes to the neighbouring bell **of its own
+domain** — the main grid and the one for physical education do not line up. Whatever the block now sits on is
+lifted and re-inserted. One candidate, one acceptance test.
 
-One class of move the swap cannot make: a class that is in no room has no room to trade, so
-`tryTargetedSwap` gives up immediately on it and abstract-room and online classes are moved by
-reassignment alone. They are also the classes least in need of a swap, since neither contests a
-room.
+### 5.8 Choosing between them
 
-#### N4 — the ejection chain, and why it turns itself off
-
-A swap is a chain of length one with a forced closure: B has to accept precisely A's old placement,
-which is usually a placement B has already rejected. The chain lifts that restriction — A takes the
-placement it wants, whoever was in the way is re-placed **where it would choose to go**, and whoever
-*that* displaces is handled the same way, to depth 3.
-
-```
-tryEjectionChain(i):
-    put i at a random admissible placement from its own domains
-    repeat up to 3 times:
-        j ← a movable class now double-booked with the last link
-        if there is none: stop                    # the chain closed cleanly
-        move j to scanBest(j)                     # its own best free placement
-    cost the whole chain once; accept or unwind it as a unit
-```
-
-The chain is one candidate. Every link is applied through the same `collectTouched` / `accumulate`
-delta machinery as a single move, and an `undo` stack replays them in reverse if the acceptance test
-rejects — so a four-class rearrangement costs one evaluation, not four.
-
-It reaches rearrangements a move-at-a-time search cannot: every intermediate state of the equivalent
-move sequence is worse than both endpoints, and late acceptance will not walk through a valley that
-deep.
-
-**It is switched off once the incumbent stops moving** (`sinceBest < chainOffAfter`, 20,000 barren
-moves). Measured, the chain is worth 28–46% on every instance still improving and *costs* 28% on
-every instance that has converged — same instance, same rate, same seed, n = 12 800 gives 652
-against the plain search's 913 at two minutes and 560 against its 438 at five. A chain displaces up
-to four classes at once: a coarse instrument, which is what a descent wants and an endgame does not.
-With the taper, n = 12 800 at two minutes reaches **596** — better than both the plain search (−35%)
-and the untapered chain (−9%).
-
-### 5.7 Endgame focus — min-conflicts
-
-While anything is still infeasible, `hotShare = 0.7` of candidates are drawn not from all movable
-genes but from `hotList`: the classes actually taking part in a hard violation.
-
-The arithmetic is what makes this necessary rather than clever. A run at n = 31,000 ends with a
-handful of violations among 29,760 classes, so a uniformly drawn class is one of the guilty parties
-about 0.03% of the time, and effectively the entire remaining budget goes on polishing a schedule
-that is already feasible everywhere else. Drawing from the offenders is the min-conflicts heuristic,
-and it is what turns "nearly feasible" into feasible.
-
-`refreshHot` is a full scan of every conflict, travel and overflow bucket, so it is rebuilt only
-every `hotRefresh = 50,000` moves and only while `hard > 0` — amortised to nothing, and absent
-entirely from a feasible run.
-
-### 5.8 Perturbation
-
-After `stagnationLimit · 2000` = 60,000 moves with no new incumbent:
-
-```
-perturb(0.10 + 0.10 · rnd()):
-    n ← ⌊|movable| · strength⌋
-    repeat n times:
-        i ← a random movable gene
-        up to 6 times: draw a random (day, time, parity) from slots(i) and a random room
-                       if placementAllowed: place(i, …); break
-rebuildCounters();  acceptedCost ← cost of the new state;  lahcHistory ← [acceptedCost] × L
-```
-
-10–20% of the genes are re-placed at random within their domains, the counters are rebuilt from
-scratch (the one place they are, since the perturbation touches too much for the touched-bucket
-bookkeeping to pay), and the late-acceptance history is refilled at the new level so the search is
-not immediately fenced in by the bar it had reached before the kick.
-
-Two things differ from the loop this replaced. The kick fires on **moves** without a new incumbent,
-not on outer iterations without one, and 60,000 moves is a genuinely long silence for a generator
-running tens of thousands of them a second — under late acceptance, most runs never perturb at all,
-which is the intent: the acceptance rule is already a diversification mechanism, and the kick is
-there only for when it has run out of room. And the perturbation is applied to the **current** state
-rather than to a restored incumbent, because with late acceptance the current state is deliberately
-not the incumbent and restoring first would throw away the drift that is doing the work.
-
-`perturb` picks genes *with replacement*, so the fraction actually disturbed is slightly below the
-nominal strength; and it only ever produces admissible placements, so a perturbation can never break
-a hard rule, only create violations for the search to repair.
+Every operator has a weight; one is drawn in proportion. Every 4 000 candidates each weight moves 5 % of
+the way to `1 + 300 · (credit / draws)`, with 4 credits for a new incumbent, 1.5 for an improvement and
+0.3 for an acceptance, clamped to 0.05…40. **Draws**, not successes, are the denominator, so an operator
+that usually has nothing to propose pays for asking.
 
 ### 5.9 Termination
 
 Whichever comes first:
 
-- the wall-clock budget (`timeLimitMs`, chosen in the panel: 10 s / 30 s / 1 min / 2 min), read once
-  every 1,024 iterations — `Date.now()` on every move would be a measurable fraction of the work at
-  this move rate;
-- `f(σ) = 0` — no hard violations, no windows and no mixed days, so there is nothing left to find.
-  This is now genuinely reachable: under the window definition of §1.2 a fully packed day scores 0,
-  and small instances (n ≤ 50) do exit this way in well under a second. On a full faculty a residual
-  window or two normally survives, so the budget is the usual bound;
-- `maxIterations`, which defaults to 2 × 10⁹ and exists only as a backstop against a pathological
-  zero-cost loop. The old default of 1,000,000 was *not* such a backstop once an iteration became a
-  single move: it was reached in 13 s of a 30 s budget and silently ended the search less than half
-  way through;
+- the wall-clock budget (`timeLimitMs`, chosen in the panel: 10 s / 30 s / 1 min / 2 min), read every
+  32nd draw;
+- **a complete timetable with f(σ) = 0** — nothing is left to find. On the synthetic archive this
+  is the usual ending up to a few thousand classes: within three seconds at 400, in 9–17 at 1 600. A class whose domain was
+  empty from the start does not hold it up: no search could place it;
+- `maxIterations`, 2 × 10⁹ by default and never reached. A bound below 10⁹ also takes the temperature
+  over from the clock, which makes the run a function of the inputs and the seed (§10);
 - `shouldStop()`, which the worker cannot actually deliver mid-run — see §9.
 
-### 5.10 What the old loop was, and why it went
+### 5.10 What came before, and why it went
 
-The document described a different algorithm until this rewrite, and the reason it changed is worth
-keeping, because the old one is not obviously wrong on paper.
+Two searches preceded this one, and neither is obviously wrong on paper.
 
-It was the article's two-phase local search: per outer iteration, `repairPhase(40 passes)` — N0 retry
-the unplaced, N1 reassignment, N2 swap, N3 chain move, under a simulated-annealing acceptance and a
-tabu list — then a full `measure()`, then `windowPhase` on a conflict-free schedule, then another
-full `measure()`, with an adaptive intensity and a perturbation after 30 barren iterations.
+**The article's two-phase local search.** Per outer iteration: forty repair passes under an annealing
+acceptance and a tabu list, a full `measure()`, a window-reduction phase, another `measure()`, and a
+perturbation after thirty barren iterations. Measured, it was inert: the repair phase is a
+deterministic descent that reaches its local optimum in the **first** iteration and never moves again
+— 1 improvement in 89 070 iterations with perturbation off. An acceptance rule needs a stream of
+candidates to accept or reject, and there was none, which is why answers were identical for T₀ from
+2.5 to 8 000. `scripts/timetable-bench/results/solver-before-optimisation.ts` is the whole of it.
 
-Measured, it was inert. `repairPhase` is a deterministic descent: it reaches its local optimum in the
-**first** iteration and never moves again. With perturbation disabled, a run logged **1 improvement
-in 89,070 iterations** and never left the value construction had handed it. Every improvement the
-loop ever made came from the perturb → re-descend → keep-if-better cycle, which is a very coarse
-instrument, and the 40 repair passes plus one or two full `measure()` calls per iteration were, after
-the first, pure overhead. It also explains why the acceptance rule was irrelevant: an acceptance
-rule needs a stream of candidates to accept or reject, and there was none.
+**Late acceptance over single moves.** Tens of thousands of candidates a second — a reassignment, a
+targeted swap, an ejection chain to depth 3 — each kept if no worse than the one accepted a hundred
+moves ago. On the synthetic archive it was 10–60× better than the schedule each instance was built
+around, and it converged: n = 12 800 returned the same answer at 540 seconds as at 300.
 
-What replaced it is §5.4–§5.7. Three of the removals were the whole of the speed-up: the full
-`measure()` per improvement (which fires on most moves early in a run, and made the search O(faculty)
-per move again), the quadratic room scan in construction, and the linear room-membership test on
-unrestricted classes. Throughput at n = 12,800 went from 6,980 to **35,874 moves/s**, and at
-n = 31,000 from 1,860 to **18,022 moves/s**.
-
-**All of it has been deleted:** `repairPhase`, `swapPlacements`, `windowPhase`, `totalWindowScore`,
-`overlapAt` / `overlapOf`, the `tabu` map with `tabuKey`, the temperature schedule,
-`WINDOW_SCAN_SAMPLE`, and the nine options that fed them (§6). They were kept for one revision on
-the argument that the neighbourhood definitions were the reference for what N0–N3 meant; the
-argument does not survive git history existing. `results/solver-before-optimisation.ts` in the
-benchmark harness is the whole of the old solver, runnable, which is a better reference than dead
-code in the live file.
+It has one structural fault, and the archive hides it. **A window is rarely one move wide.** Closing a
+gap in a day that involves four people takes a coordinated change to several of their days, every
+intermediate state of which is worse, and a history of a hundred moves does not carry a search across
+that. The archive's instances are built by filling the week slot by slot, so their people have short,
+loose days and most of their gaps *are* one move wide. On instances with the shape of a real faculty of
+this university the same search stood at 38–377 windows after thirty seconds where GC-ALNS leaves 2–33
+(§8).
+`results/solver-late-acceptance.ts` is the whole of it, and `SOLVER-OPTIMISATION.md` is the study that
+built it.
 
 ---
 
 ## 6. Parameters
 
-Everything lives in `DEFAULT_OPTIONS` or, for the handful added by the rewrite, as an
-`opts.x ?? default` at its point of use. The UI still overrides exactly one.
-
-**Live — the search reads these.**
+Everything lives in `DEFAULT_OPTIONS`. The UI overrides exactly one.
 
 | Option | Default | What it controls |
 |---|---|---|
-| `timeLimitMs` | 30 000 | wall-clock budget. **The only value the UI sets** (10 s / 30 s / 1 min / 2 min) |
-| `maxIterations` | 2 000 000 000 | moves; a backstop against a zero-cost loop, not a real bound (§5.9) |
-| `lahcLength` (`L`) | 100 | late-acceptance history length — the dominant parameter (§5.5) |
-| `hardWeight` | `max(1e6, surrogate() · 0.02)` | what one hard violation costs the acceptance test; scale-free, computed once after construction (§5.5) |
-| `swapRate` | 0.5 | fraction of candidates drawn from the targeted swap rather than a reassignment (§5.6) |
-| `hotShare` | 0.7 | fraction drawn from the classes currently in a hard violation (§5.7) |
-| `hotRefresh` | 50 000 | moves between hot-list rebuilds (§5.7) |
-| `roomSample` | 96 | rooms examined per slot when the domain is large (§5.3) |
-| `roomScanFullBelow` | 256 | room-domain size below which a scan always looks at every room (§5.3) |
-| `stagnationLimit` | 30 | ×2000 = moves without a new incumbent before a perturbation (§5.8) |
-| `seed` | 20260802 | PRNG seed; same seed + same **move count** ⇒ same schedule (see §10) |
+| `timeLimitMs` | 30 000 | wall-clock budget, and the cooling schedule. **The only value the UI sets** |
+| `maxIterations` | 2 000 000 000 | candidates; a backstop — or, below 10⁹, the schedule itself (§5.9) |
+| `startTemperature` | 3·10⁻³ | T₀ as a share of the constructed f̃ (§5.4) |
+| `cooling` | 3·10⁻⁵ | final temperature over T₀, reached at the deadline |
+| `ruinMin`, `ruinScale` | 3, 0.55 | ruin size: from the first to the second × √n classes (§5.5) |
+| `twoDayShare` | 0.5 | share of ruins that take the two-day closure |
+| `rescueShare` | 0.05 | share aimed at an unplaced class, while there is one |
+| `hotShare` | 0.7 | share of seeds drawn from a defective day |
+| `hotRefresh` | 50 000 | candidates between rebuilds of the lists they come from |
+| `permutationSize` | 12 | classes the permutation operator exchanges at once (§5.6) |
+| `roomSample`, `roomScanFullBelow` | 96, 256 | rooms examined per bell, and the domain size below which all are |
+| `seed` | 20260802 | PRNG seed |
 
-`ROOM_SAMPLE`, `ROOM_SCAN_FULL_BELOW`, `hotShare`, `hotRefresh` and `hardWeight` are options rather
-than constants because each of them was swept to get its value, and the sweeps are worth being able
-to repeat; nothing in the UI sets them.
+**Where they come from.** The method and its parameters were tuned in the dissertation's own C++ kernel,
+on instances generated to the shape of this university's faculties, and carried over — with one
+exception. T₀ is a share of the *constructed* objective, and this construction counts gaps while that
+one does not, so it starts ten to forty times lower and the same share would start the search nearly
+cold. Twelve combinations of T₀ (3·10⁻⁴ to 10⁻²) and final temperature were swept in the
+desktop engine over five development instances and three seeds: every one of them landed between 0.28
+and 0.34 of the f its previous search reached, so the choice is not delicate; 3·10⁻³ with the original
+cooling ratio is the middle of the flat region.
 
-**Removed.** Nine options that the old two-phase loop read no longer exist: `repairIterations`,
-`windowMoves`, `tabuTenure`, `initialTemperature`, `coolingFactor`, `intensity`, `minIntensity`,
-`maxIntensity` and `adaptationStep`. They were kept for one revision after the phases that read them
-were deleted, which meant `DEFAULT_OPTIONS` advertised a temperature and an adaptive intensity that
-reached nothing — a knob that silently does nothing is worse than no knob. The adaptive intensity
-had a real job in the old loop, deciding how much of the schedule one repair pass examined; a
-move-level search has no such quantity to adapt, since it examines exactly one gene at a time.
-
-The article's population parameters — `S = 20`, tournament `k = 3`, `CR_min`/`CR_max`, `MR = 0.25` —
-have no counterpart here, because there is no population. §13 says what adding one would involve.
+`roomSample` and `roomScanFullBelow` are older and still measured: at n = 3 200 (167 rooms) sampling
+made the answer about 30 % worse, while at n = 31 000 (1 620 rooms) a full scan spent 123 seconds in
+construction alone.
 
 ---
 
@@ -1087,19 +862,19 @@ their input order.
 vary while the outcome does not):
 
 1. **B** (`|domain| = 4`) — every slot but Mon 10:40 is free of everything; say the offset lands it
-   on Mon 09:00, R1 (its only room). `overlap = 0` and `windowCostAt = 0` — not because the index is
-   empty (X is in `lec[L][Mon]` already) but because a bucket holding a single class can never
-   contain a window. Early exit (E2). Placed.
+   on Mon 09:00, R1 (its only room). No clash, and no window either: X holds Mon 10:40, the very next
+   bell, so nothing is skipped between them. Placed.
 2. **A** — Mon 09:00 is out: `L` is busy with B, and so is `G1`. Mon 10:40 clashes with X on `L`
-   (immovable, but very much present in `lec[L][Mon]`). Tue 09:00 is free, with `overlap = 0` and no
-   window, so E2 fires there. Placed, in whichever room the room offset reached first.
+   (immovable, but very much present in `lec[L][Mon]`). Tuesday is free,
+   with nothing to clash with and no gap to open; say it lands on Tue 09:00. Placed, in whichever room
+   the room offset reached first.
 3. **C** — Mon 09:00 held by B on `L`; Mon 10:40 by X on `L`; Tue 09:00 by A on `L`. Tue 10:40 is
    free of `L` and of `G2`, and **either** room will do: rooms are only contested for *overlapping*
-   intervals, and A ends at 10:20 while C starts at 10:40. `windowCostAt(C, Tue) = 0` too — no bell
-   starts inside that 20-minute gap, so it is not a вікно. Placed.
+   intervals, and A ends at 10:20 while C starts at 10:40. No bell starts inside that 20-minute gap, so
+   it is not a window. Placed.
 
 Result after construction: every Π is 0, so `f = 0` and the loop's exit condition fires before a
-single move is sampled.
+single candidate is drawn.
 
 **Now change one thing** that looks harmless: give `G2` a `NOT_BEFORE 10:00`. The 09:00 bell leaves
 the domain of every gene `G2` attends — which is **B and C**, not just C, because `slots` requires
@@ -1129,118 +904,97 @@ number of classes an entity has in one day (~5).
 | Step | Cost |
 |---|---|
 | interning + domain construction | `O(V · S · E)` |
-| `clashesIn` on one bucket | `O(k)` |
-| one `scanBest` | `O(S · A′ · E · k)` worst case, `A′ = min(A, ROOM_SAMPLE)` unless the domain is small or the scan is `wide`; far less with (P1)/(P2) and (E1)/(E2) |
-| construction | `V` sampled scans, a full scan for each block the sample could not place cleanly, plus `O(V log V)` for the order |
-| **one candidate move** | `O(E)` buckets, each `O(k²)` for conflicts and travel and `O(k log k)` for windows — proportional to the classes sharing a day with the one being moved, **not** to `V` |
-| one targeted swap | the same over the union of two genes' buckets, plus `O(k)` to find the partner |
-| `refreshHot` | `O(Σ_buckets k²)` — a full pass, amortised over 50 000 moves and only while infeasible |
-| `windowTotal` (Π₇, Π₈) | `O(entities · days · k log k)` — a sort per bucket per week |
-| `conflictTotal` (Π₁, Π₂, Π₃) | `O(entities · days · k²)` — all pairs inside each bucket |
-| `travelTotal` (Π₄, Π₅) | the same, over the group and lecturer buckets only — a room does not travel anywhere. Skipped entirely when no journey of any kind is known |
-| `abstractOverflowTotal` (Π₆) | `O(places · days · k²)`, over the shared-place buckets only |
-| `measure()` (all nine Π) | the above, summed — now paid only by the ~8 progress messages a second and once at the end |
-| `snapshot` / `snapshotInto` | `O(V)` — a flat copy |
-| `restore` | `O(V · E · k)` — a `place` per movable gene, and each one re-indexes |
+| "does anybody clash?", "what does this do to the вікна?" for one bucket | `O(1)` — an AND, a popcount |
+| one `scan` | `O(S · (E + A′))`, `A′ = min(A, 96)` above 256 rooms; travel adds `O(E · k)` for a room that would win |
+| recomputing one bucket | `O(k²)` for conflicts and travel, `O(k)` for occupancy |
+| **one candidate** of `m` lifted classes | `m` scans and `O(m · E)` bucket recomputations — **not** a function of `V`, except that `m` is drawn up to `0.55·√V` |
+| the permutation operator | `O(m³)` for the assignment, `m ≤ 12` |
+| construction | one scan per block, plus `O(V log V)` for the order |
+| rebuilding the defect lists | one pass over every bucket, every 50 000 candidates |
+| a new incumbent | `O(V)` — a flat copy |
+| `measure()` (all nine Π, exactly) | `O(entities · days · k²)` — twice per run |
 
-The consequence worth holding on to is the fifth row. The cost of a candidate does not depend on the
-size of the faculty, only on how crowded the days it touches are, which is what makes a fixed
-wall-clock budget buy a comparable *number* of moves on a 400-class instance and on a 31,000-class
-one. It is not quite flat in practice — a larger instance has longer buckets and worse cache
-behaviour — but it is the difference between a search that scales and one that does not.
+**Measured on faculties shaped like this university's.** The dissertation's generator builds a faculty
+from LNU's own proportions — bells, buildings, streams, subgroups, elective groups, part-time loads — around
+a feasible schedule; `timetable-generator/bench/from-tt.mjs` converts one for this harness. One worker,
+three seeds, two-core sandbox under Node, both searches on the same host at the same time, scored by
+`validate.mjs`. Median soft cost (Π₇ + Π₈ + Π₉), and mean `f(σ)` at thirty seconds:
 
-**Measured.** On instances from `scripts/timetable-bench` (§12), each built around a hidden feasible
-schedule so that a perfect answer provably exists, on a two-core sandbox under Node. 30-second
-budget, median of 5 seeds unless noted; `n` is class sessions, which is what the search places.
+| faculty | classes | late acceptance, 10 s → 30 s | GC-ALNS, 10 s → 30 s | f at 30 s: late acceptance | GC-ALNS |
+|---|---|---|---|---|---|
+| ХФ | 335 | 65 → 38 | 6 → **6** | 20 122 | **340** |
+| ЮФ | 457 | 87 → 57 | 10 → **9** | 56 278 | **873** |
+| БФ | 549 | 140 → 71 | 11 → **11** | 51 497 | **607** |
+| ФКМ | 605 | 83 → 49 | 4 → **2** | 19 253 | **120** |
+| ЕКФ | 731 | 141 → 80 | 24 → **24** | 56 442 | **2 553** |
+| ФЕКТ | 869 | 430 → 237 | 24 → **20** | 344 408 | **4 780** |
+| ФлФ | 1 089 | 458 → 228 | 37 → **33** | 497 602 | **13 988** |
+| ФПМІ | 1 168 | 739 → 377 | 43 → **30** | 836 892 | **8 243** |
+| four faculties at once | 3 317 | 3 918 → 1 814 | 130 → **101** | 16 717 165 | **84 823** |
 
-| n (class sessions) | budget | feasible | soft cost | hidden-reference soft |
-|---|---|---|---|---|
-| 400 | 30 s | 5/5 | 6 | 362 |
-| 800 | 30 s | 4/4 | 17 | 777 |
-| 1 600 | 30 s | 5/5 | 40 | 1 582 |
-| 3 200 | 30 s | 5/5 | 121 | 3 153 |
-| 6 400 | 30 s | 5/5 | 594 | 6 205 |
-| 6 400 | 120 s | 1/1 | 212 | 6 205 |
-| 12 800 | 120 s | 3/3 | 600 | 12 464 |
-| 12 800 | 300 s | 2/2 | 466 | 12 411 |
-| 31 000 | 470 s | 2/2 | 1 294 | 30 247 |
+The geometric mean of `f` over the eight faculties is **1.6 %** of the late-acceptance search's at thirty
+seconds and 0.8 % at ten. Every GC-ALNS run was feasible with every class placed. Two of the 24
+late-acceptance runs on single faculties were not at thirty seconds, and neither was any of its runs on
+four faculties together: they left five or six classes out.
 
-Hard violations are **0** on every row, and the residue is overwhelmingly windows: at n = 12 800 it
-is roughly 370 lecturer windows + 190 group windows + 40 mixed online days, out of 12 800 classes.
-Every row is measured on the shipped solver. The 31 000 row is where the ejection chain of §5.6 paid
-best of anywhere — 2 503 → 1 463 and 2 135 → 1 125 on its two seeds, 42% and 47% — because an
-instance that size is still descending when its budget runs out, which is the regime the chain is
-for. The last
-column is the soft cost of the hidden schedule the instance was generated around — a feasible,
-human-plausible answer, not an optimum — so the solver is between 10× and 60× better than the
-schedule it had to find.
+**Measured on the synthetic archive** of `scripts/timetable-bench` (§12), where a perfect answer provably
+exists, at thirty seconds, one run on each of three instances per size:
 
-The largest instance is 31,000 class sessions = 12,873 courses, 2,067 academic groups, 3,444
-lecturers and 1,620 rooms across several buildings, with the full constraint vocabulary: all four
-constraint types on all three subjects, abstract rooms with and without an address, online classes,
-biweekly parity, combined groups, external fixed entries and unrestricted-room classes. For scale,
-the published ITC-2007 benchmarks are 138–434 lectures, so everything above n ≈ 400 is beyond the
-range the literature reports on and had to be engineered rather than borrowed.
+| n (class sessions) | late acceptance, soft | GC-ALNS, soft | hidden reference |
+|---|---|---|---|
+| 400 | 2 / 8 / 1 | **0 / 0 / 0**, in under a second | ~360 |
+| 1 600 | 64 / 35 / 47 | **0 / 0 / 0**, in 10–17 s | ~1 580 |
+| 3 200 | 236 / 211 / 250 | **1 / 0 / 0** | ~3 150 |
+| 6 400 | 1 696 / 2 159 / 1 575 | **1 / 5 / 1** | ~6 200 |
+| 12 800 | 17 055 / 14 085 / 10 808 | **10 / 9 / 4** | ~12 450 |
 
-**Throughput**, for reading the two numbers that mattered most: removing the full `measure()` from
-the improvement branch took n = 12,800 from 6,980 to **35,874 moves/s** and n = 31,000 from 1,860 to
-**18,022 moves/s**; replacing the quadratic room scan took construction at n = 31,000 from **123 s to
-4.6 s**.
+A second sweep, `experiment.mjs` over all five archived instances per size with the present solver only, gives the
+spread that three cannot: 0 on every instance of 400 and 800, 0–3 at 1 600, 0–1 at 3 200, 0–4 at 6 400 and 4–18
+at 12 800 (`scripts/timetable-bench/results/gc-alns.jsonl`).
 
-**Budget beats everything.** Two independent measurements say the same thing: a run at 300 s scores
-438 where the same run at 120 s scores 913, and four runs of 75 s each keep only 1,907 between them.
-Time in one continuous search is worth more than any way of dividing it that has been tried.
+The late-acceptance figures are worse than the ones its own study published for the same sizes, because
+this host is slower and thirty seconds is a stage of its descent, not its end; given five minutes at
+n = 12 800 it reached 466 (`SOLVER-OPTIMISATION.md` §1).
 
-**The escape mechanism does not run at faculty scale.** The perturbation fires after
-`stagnationLimit × 2000` = 60,000 moves without a new incumbent. Counted directly: 24 events in a
-30-second run at n = 400 and 21 at n = 800, but **zero** at n = 12 800 over 120 seconds, where
-stagnation peaks at 23,459 — the search is still genuinely improving at that budget, so the kick is
-correctly not reached. It is reached only in benchmark-length runs, which means the panel's
-two-minute maximum never exercises it on a full faculty.
+**The two sets disagree about one thing worth knowing.** On the archive both searches look excellent; on
+the university-shaped faculties only one does. The archive is filled slot by slot, so its people have
+short days and loose ends, and a gap usually closes with one move. A solver tuned on it alone would never
+have been told what it was missing.
 
-**Where the budget stops paying.** At n = 12 800 the same instance and seed returns soft 913 at
-120 s, 438 at 300 s, and 438 again at 540 s — the last figure with an identical objective, from a
-run that made 22.8 million moves against the 300-second run's 11.8 million. Convergence completes
-somewhere between two and five minutes and nothing happens afterwards, so the panel's two-minute
-maximum is worth roughly half of what the solver can actually do at that size, and anything past
-five minutes is worth nothing at all without a restart mechanism (§13).
+**Throughput** is 10 000–22 000 candidates a second on a faculty and about 9 000 at n = 12 800, each lifting
+several classes to several dozen. The production bundle in Chromium does about the same as Node.
 
-Read all of this as indicative rather than as a fixture. The search is deterministic *given the
-number of moves it gets through*, and a wall-clock budget buys a different number on a different
-machine.
-
-**A parallel portfolio was measured and rejected.** Running six independent seeds and keeping the
-best beat the median of those seeds by only 6% — six times the CPU for a few per cent of soft cost,
-against a single run that is already an order of magnitude better than the reference. The variance
-between seeds is simply not where the remaining value is.
+Read all of this as indicative rather than as a fixture: a wall-clock budget buys a different number of
+candidates on a different machine.
 
 ---
 
 ## 8a. The search portfolio — k workers, best answer wins
 
 The search is stochastic and its trajectory decides which local optimum it lands in, so the same
-instance at the same budget gives materially different answers from different seeds: measured,
-438 / 510 / 547 / 665 across four (§8). **Best-of-four beats the median by about 20%**, and because
-the runs are concurrent it costs nothing in wall clock.
+instance at the same budget gives materially different answers from different seeds: 26 / 33 / 43 windows
+on ФлФ at thirty seconds, 28 / 30 / 37 on ФПМІ. The best of several is free when the runs are concurrent,
+because the cores would otherwise idle.
 
-The concurrency is the whole of the gain, not an implementation detail. Splitting one budget across
-four *sequential* runs is **4.3× worse** at n = 3 200 and 4.4× worse at n = 12 800 — quality climbs
-steeply enough with budget that a quarter-length run is nowhere near a quarter as good. Every worker
-therefore gets the full budget, and the fleet only makes sense on cores that would otherwise idle.
+The concurrency is the whole of the gain, not an implementation detail: every worker gets the full
+budget, because quality still climbs with it (§8), and splitting one budget over sequential runs would
+give that up. (Under the previous search the split was measured at 4.3× worse.)
 
 ```
 runSolver:
     k ← fleetSize(blocks)
     for i in 0..k-1:
         spawn worker, solve(problem, {...options, seed: BASE_SEED + i·7919})
-    progress → keep the best (hard, objective) seen from any worker
-    all done → keep the best (hard, objective) result
+    progress  → keep the best (unplaced, hard, f) seen from any worker, and separately the best one
+                that carried a schedule
+    f = 0 and nothing unplaced, from any worker → that is the answer; stop the rest
+    all done  → keep the best (unplaced, hard, f) result
 ```
 
 **Fleet size** is `min(4, cores − 1)`, reduced to 3 above 4 000 blocks and to 2 above 8 000. One core
 is left for the page, which still has a modal animating on it. The size cap is memory, not CPU: each
 worker holds its own copy of the schedule and its indexes, about 250 MB at 12 800 classes, so four
-of them would ask a browser tab for a gigabyte to win 20%. A faculty is a few thousand classes and
+of them would ask a browser tab for a gigabyte. A faculty is a few thousand classes and
 stays on the full fleet.
 
 **Seeds are strided by 7919**, a prime well clear of the mulberry32 state size, so the k streams
@@ -1250,10 +1004,12 @@ start far apart. Two searches whose random sequences overlap are one search that
 and the run continues; only a fleet that has *all* failed raises an error. Symmetrically, the run
 finishes when every worker has either returned or failed.
 
-**Progress** shows whichever worker is currently ahead, by `(hardTotal, objective)` — not the most
-recent message. Four progress bars would tell a reader nothing they can act on, and more importantly
-the schedule attached to these messages is what «Зупинити й показати результат» plans against, so it
-has to be the best anyone has found rather than the latest anyone sent.
+**A perfect answer ends the run.** A complete timetable with f(σ) = 0 cannot be beaten by any other
+seed, and on a small or loosely constrained faculty the first worker often reaches one early,
+so the rest of the fleet is stopped there instead of being left to spend the budget.
+
+**Progress** shows whichever worker is currently ahead, by `(unplaced, hardTotal, f)` — not the most
+recent message. Four progress bars would tell a reader nothing they can act on.
 
 ---
 
@@ -1286,9 +1042,13 @@ result is reloaded rather than assumed.
 «Зупинити й показати результат» **terminates the worker**. It has to: the solver is one synchronous
 loop, so the worker cannot dequeue a `cancel` message until it has already finished, and posting one
 would do nothing for up to two minutes. Terminating discards whatever the worker held, which is why
-roughly one progress message a second carries the best schedule so far — that snapshot is what the
-button plans against. The cost is one array of placements per second, which is nothing next to the
-search itself. (`shouldStop` is still honoured by the inline, no-worker path used in tests.)
+roughly one progress message a second carries the best schedule so far — and the page keeps the best
+message *that carried one* apart from the best message, because seven out of eight do not. (It used to
+keep only the latter, so the button usually found no schedule and closed the dialog.) That snapshot is
+what the button plans against, and the classes it has no place for are listed under «Не вдалося
+розмістити» like those of a finished run. (A class whose domain was empty from the start never reaches the
+search, so only a finished run names it.) The cost is one array of placements per second, which is nothing
+next to the search itself. (`shouldStop` is still honoured by the inline, no-worker path used in tests.)
 
 ### What the modal reports while it runs
 
@@ -1298,19 +1058,11 @@ The Π decomposition is shown as a table with each term's β and its contributio
 S9 — so it is visible at a glance whether the run is still fighting violations or has moved on to
 comfort.
 
-Three things about that display are worth knowing when reading it:
-
-- The Π table is an exact `measure()` of the schedule **as it stands right now**, which under late
-  acceptance is deliberately not the incumbent: the figures can tick upwards for a while, and that is
-  the search drifting on purpose rather than losing ground.
-- The `objective` number beside it is the *incumbent's* acceptance cost — `hard · hardWeight +
-  surrogate()` (§5.5), not Eq. (1). Only the figure shown when the run finishes is `f(σ)` proper. The
-  two are the same shape and the same order of magnitude, but they are not the same number, and
-  `result.history` carries the same mixture: its first point is `f` after construction and the rest
-  are acceptance costs.
-- The meta line reads «Ітерація N · без покращення: M». It used to carry a temperature and an
-  intensity as well; both described nothing once the phases were replaced, so they were removed from
-  `SolverProgress` rather than left to read as live knobs.
+All of it describes one timetable, the incumbent of the worker that is ahead, and `objective` is `f(σ)`
+of Eq. (1) — so the table and the number above it add up. The incumbent only improves, in the order
+`(unplaced, hard, f)`: `f` alone, or one row of the table, can rise when a class is placed or a clash is
+cleared. The meta line reads «Ітерація N · без покращення: M»; an iteration is one candidate, which here is
+up to a few dozen classes lifted and re-inserted (§5.1), 10 000–20 000 of them a second on a faculty.
 
 ---
 
@@ -1327,53 +1079,35 @@ Three things about that display are worth knowing when reading it:
 - In "лише невизначені" mode, no existing entry of this faculty is touched at all.
 - The result is never worse than the best point the search passed through: the incumbent is only
   replaced by a lexicographically better one, and the run ends by restoring it.
-- The run terminates: the loop is bounded by the wall-clock budget, read every 1 024 moves, and by
+- The run terminates: the loop is bounded by the wall-clock budget, read every 32nd draw, and by
   `maxIterations` behind it.
-- **Reproducibility, up to the clock.** The search itself is fully deterministic: same inputs, same
-  seed, same number of moves ⇒ byte-identical assignments. What is *not* reproducible is how many
-  moves a wall-clock budget buys, so two runs of the same problem at the same `timeLimitMs` can end
-  at different points of the same trajectory and return different — usually equally good —
-  schedules. Pin `maxIterations` instead of `timeLimitMs` when a test needs an exact answer; that is
-  what the solver's own tests do.
+- **Reproducibility, when asked for.** The same inputs, the same seed and the same `maxIterations`
+  below 10⁹ give byte-identical assignments, because the temperature then follows the candidates spent.
+  Under a wall-clock budget it follows the clock, so two runs of one problem return different — usually
+  equally good — schedules. A test that needs an exact answer should pin `maxIterations`.
 
 **Not guaranteed.**
 
-- **Optimality.** UCTP is NP-hard; this is a heuristic. `f(σ) = 0` is reachable on small instances
-  and is reached there, but on a full faculty a run converges to a residue of windows and then goes
-  **completely** inert: at n = 12 800 a 540-second run returns the byte-identical objective a
-  300-second run did, having spent 11 million moves finding nothing. Budget past convergence is
-  wasted rather than slowly useful — see §8.
+- **Optimality.** UCTP is NP-hard; this is a heuristic. `f(σ) = 0` is reached on the synthetic archive
+  up to a few thousand classes, and it is the true optimum there by construction. On an instance shaped
+  like a real faculty some windows remain, nobody knows how many of them are unavoidable, and a longer
+  budget still finds a better answer (§8).
 - **Feasibility.** The benchmark family of §8 comes out with zero hard violations at every size
   measured, but nothing in the algorithm guarantees it. If the constraints admit no conflict-free
   schedule — or the budget was too short to find one — the result carries the violations, listed by
   day and by the two classes involved (the first 200 of them). It is offered rather than refused,
   because a schedule with two visible clashes is more useful than none.
-- **The incumbent is chosen on the surrogate, not on `f`.** `(hard, acceptedCost)` orders two
-  schedules the same way `(hard, f)` does except where they differ by less than the rounding of a
-  window or mixed-day count (§5.4). The reported figures are always the exact ones; it is the choice
-  between two nearly identical schedules that can go the other way.
 - **Stability across runs with different budgets.** A longer budget may produce a wholly different
   arrangement of equal quality. There is no term rewarding similarity to the previous timetable.
 - **Atomicity of the write.** See §9.
 - **Anything the model does not know.** A *room's* capacity versus the size of the cohort in it (a
   shared place's capacity is modelled, Π₆; an ordinary room's is not), a lecturer's preference for
   mornings that they never entered as a constraint.
-- **A class construction could not place is unlikely to be rescued.** The old loop had a
-  neighbourhood of its own for this (N0: re-scan every unplaced gene each pass); the move-level
-  search has none. An unplaced gene is a movable gene like any other and does get drawn, but nothing
-  in the objective counts a class as *missing* — an unplaced class contributes to no Π — so any
-  placement for it can only leave the cost equal or raise it, and the acceptance test has no reason
-  to prefer one. In practice it is rescued only when it lands somewhere that costs nothing at all.
-  This is the clearest gap the rewrite left: the honest fix is a term for "not scheduled", weighted
-  above everything else, which would also let the search trade a window for a placed class. Until
-  then, the safety net is the one that has always mattered — such a block keeps its existing entry
-  and is reported by name, never deleted (§3.1).
-
-  A smaller consequence: `pendingUnplaced`, the counter behind the «неможливо розмістити» figure in
-  the progress line, is decremented nowhere on the live path, so it can overstate the problem
-  mid-run. The final report does not — it is filtered against where each gene actually ended up.
-- **`pendingUnplaced` overstates mid-run.** As above — the final report is filtered against where
-  each gene actually ended up, so only the live progress figure is affected.
+- **That every class gets a place.** If the caps, the rules and the bells leave fewer admissible places
+  than classes, some stay out, and the search will not break a rule to avoid it. It does look for a way:
+  a missing class costs eight hard violations in the acceptance test (§5.4) and has an operator of its
+  own (§5.5). What is still missing at the end is reported by name, keeps the entry it already had, and
+  is never deleted (§3.1).
 
 ---
 
@@ -1396,21 +1130,31 @@ Three things about that display are worth knowing when reading it:
 | `PLACE_ROOM` / `PLACE_ABSTRACT_HERE` / `PLACE_ABSTRACT_NOWHERE` / `PLACE_ONLINE`, `buildingFor` | how a class is held (§4.1) |
 | `Gene`, `genes`, `movable`, `movableCount`, `allRoomIndices`, `isFacultyRoom`, `packSlot` / `unpack*` | genes and domains (§4.1, §4.3) |
 | `lecBuckets` / `grpBuckets` / `roomBuckets` / `absBuckets`, `indexInsert`, `indexRemove`, `place` | the occupancy index (§4.2) |
-| `clashesIn` | Eq. (2) — the form the live code calls |
-| `dayLoadExceeds`, `placementAllowed` | the dynamic hard rules (§3.1) |
 | `windowsIn`, `windowTotal`, `conflictTotal`, `journeyMinutes`, `unreachablePair`, `travelTotal`, `abstractOverflowTotal`, `mixedIn`, `mixedTotal` | the objective's aggregates (§1.2) |
-| `bucketConf`, `bucketTrav`, `absBucketOver` | the same, one bucket at a time (§5.4) |
-| `C`, `rebuildCounters`, `surrogate`, `hardNow` | the running counters and the cost the search descends (§5.4) |
-| `touchedLec` / `touchedGrp` / `touchedRoom` / `touchedAbs`, `addUnique`, `collectTouched`, `accumulate` | which buckets one move disturbs (§5.4) |
-| `tryMove`, `hasSlot`, `hasRoom`, `trySwap`, `tryTargetedSwap` | the neighbourhood and the acceptance test (§5.5, §5.6) |
-| `hotList`, `hotStamp`, `refreshHot` | endgame min-conflicts focus (§5.7) |
 | `measure`, `objectiveOf`, `hardOf` | the exact, reported objective (§1.2) |
-| `ROOM_SAMPLE`, `ROOM_SCAN_FULL_BELOW`, `scanBest`, `windowCostAt` | the candidate scan (§5.3) |
-| `construct`, `constructionFailures`, `pendingUnplaced` | construction (§5.2) |
-| `perturb` | the kick (§5.8) |
-| `Snapshot`, `snapshot`, `snapshotInto`, `restore`, `assignmentsFrom` | incumbent bookkeeping (§4.5) |
-| `emit`, the `while` loop, `collectConflicts` | the top level (§5.1) and the report |
-| `pendingUnplaced` | written by `construct`, read by `emit` — the «неможливо розмістити» figure |
+| `Snapshot`, `restore`, `assignmentsFrom` | the timetable the search hands back (§4.5) |
+| `emit`, `personCap` / `roomCap` / `roomHasTimeRule`, the `runGcAlns` call | the hand-over (§5.1) |
+| `UNPLACED_REASON`, `collectConflicts` | the report |
+
+`timetable-gc-alns.ts`, top to bottom — everything from the axis down is a closure inside
+**`runGcAlns`**:
+
+| Symbol | Role |
+|---|---|
+| `GcClass`, `GcProblem`, `GcCounters`, `GcOptions`, `GcSchedule`, `GcProgress`, `GcResult` | its input and output, free of anything about the LNU model |
+| `axis`, `bellLo` / `bellHi`, `bitsOf`, `maskAt`, `windows` | time as a bitmask (§4.6) |
+| `slotDay` … `slotHi`, `people` / `peopleFrom` / `met` | the domains and the people of a class, flattened. `met` counts the people who have another class at all: the others can neither clash nor have a gap |
+| `members`, `occ1Lo` … `overflow`, `touch`, `recompute`, `flush`, `put` | the incremental index (§4.2) |
+| `surrogate`, `objective`, `counters`, `cost`, `lambda` | what is descended and what is reported (§5.4) |
+| `capExceeded`, `peopleCapOk`, `roomOk`, `legal` | the hard rules that are not clashes (§3.1) |
+| `priceGaps`, `peopleScore`, `roomScore`, `travelScore`, `scan`, `insertBest` | the scan (§5.3) |
+| `journal`, `lift`, `rollback`, `originAt` | undoing a candidate |
+| `clusters`, `hot` / `warm` / `missing`, `refreshLists`, `pick` | where to aim (§5.5) |
+| `selectClosure`, `selectRescue`, `selectVictims` | what to lift (§5.5) |
+| `recreate`, `refinePairs` | how it goes back (§5.5, §5.6) |
+| `opRuin`, `opRepack`, `opPermute`, `opShift` | the four operators |
+| `noteIncumbent`, the `while` loop | acceptance, weights, cooling (§5.4, §5.8) |
+| `assign` | the Hungarian method |
 
 `timetable-solver.worker.ts` is the message boundary: `SerializedProblem` (the three constraint
 `Map`s plus `roomBuilding` and `buildingTravel`, all five flattened to entry arrays — the abstract
@@ -1430,11 +1174,10 @@ them to render itself.
 
 ## 12. Testing
 
-`timetable-solver.ts` is deliberately free of Angular, GraphQL and I/O, so it can be driven from
-plain objects:
+The solver is deliberately free of Angular, GraphQL and I/O, so it can be driven from plain objects:
 
 ```ts
-const result = solveTimetable(problem, { timeLimitMs: 2000, seed: 1 });
+const result = solveTimetable(problem, { maxIterations: 5000, seed: 1 });   // exact: see §10
 expect(result.violations.lecturerConflicts).toBe(0);
 ```
 
@@ -1453,11 +1196,10 @@ The most valuable test is not a unit test, and it now exists: `scripts/timetable
 - `validate.mjs` re-scores a returned schedule independently — all nine Π terms and every hard filter
   — written from the schema semantics and **never calling into the solver**. A validator that shares
   code with what it validates agrees with it even where both are wrong.
-- `run.mjs` loads a solver variant, runs it and scores it. `results/measurements.jsonl` holds the
-  ~270 measurements the ablations produced (LAHC, the move-level search, random and targeted swaps,
-  the hot list, the finite hard weight, the L sweep), and `results/solver-before-optimisation.ts` is
-  the solver as it stood before the rewrite — so any number in §5 and §8 is re-derivable rather than
-  remembered.
+- `run.mjs` loads a solver variant, runs it and scores it. `results/` keeps both retired searches as
+  runnable files — `solver-before-optimisation.ts` and `solver-late-acceptance.ts` — and
+  `measurements.jsonl`, the 375 measurements the second one was built on, so any number about either is
+  re-derivable rather than remembered.
 - `experiment.mjs` is the full study in one command: every size, 25 repetitions each, writing a
   JSONL of per-run detail plus a CSV of medians and dispersion. It is resumable, and it records
   time-to-feasibility live because that moment cannot be recovered from a finished schedule.
@@ -1490,7 +1232,10 @@ disagreement is what produced the exact statement of the window definition in §
 - an immovable external entry blocking a room, a lecturer and a group;
 - a locked requirement appearing in no assignment at all;
 - a requirement whose domain is empty being reported and, if it has a current placement, kept there;
-- determinism: two runs with the same seed and the same move bound produce identical assignments;
+- determinism: two runs with the same seed and the same `maxIterations` produce identical assignments;
+- more classes under a cap than it admits: exactly the surplus is left out, and named;
+- another faculty's class that starts at a minute no bell of ours does: it must still block, and must
+  still not count as a bell somebody left idle;
 - travel: a directed pair whose two directions differ, so that the journey actually made is the one
   charged; a room with no `building_id` and a building pair with no row, both of which must cost
   nothing; no journey figures at all, which must skip the pass and reproduce the pre-travel result
@@ -1511,33 +1256,17 @@ disagreement is what produced the exact statement of the window definition in §
   it above 4 000 blocks, both on a memory argument reasoned from Node's heap figures rather than
   measured in a browser. The right cap on a 16-core machine with a large faculty is an open question
   and needs a profiler, not an estimate.
-- **Something other than a decaying chain rate.** The obvious refinement — decay the rate instead of
-  switching it off — was measured and is worse overall: it fixes n = 12 800 at five minutes
-  (480 → 447) but surrenders the largest win, n = 3 200 at one minute falling from 80 back to the
-  chainless 115. A mid-size run sits near convergence for most of its budget, so a decaying rate is
-  near zero for most of it. Whatever closes that last regime is not a gentler version of the same
-  idea.
-- **A penalty for a class that is not scheduled at all.** Nothing in `f(σ)` counts a missing class,
-  so the search has no reason to place one construction could not fit (§10). A tenth term, weighted
-  above every hard one, would close that hole and cost one counter — and it is the only place where
-  the current objective is silent about something the user can see.
-- **Report `f(σ)` during the run, not the acceptance cost.** The modal's headline number is the
-  incumbent's `hard · hardWeight + surrogate()` (§9). Recomputing the exact `f` on the ~8 progress
-  messages a second costs what the Π table beside it already costs, so this is a small fix with a
-  real payoff in comprehensibility — and it would let `result.history` be a single, plottable unit.
-- **Building-aware construction.** `construct` orders by domain size and knows nothing about
-  buildings, so it scatters a lecturer's day across корпуси and leaves the search to unpick it. When
-  the search last hit a wall — n = 800, before the finite hard weight and the hot list — *every*
-  residual hard violation was a travel one, with all lecturer, group and room conflicts already
-  cleared. Travel violations are cheap to avoid and expensive to fix; preferring a room in the
-  building an entity is already in that day is the obvious cheap avoidance.
+- **Building-aware scanning.** The scan prices a pair of classes nobody can walk between (§5.3), but not a
+  day spent in three buildings when each walk just fits. Such a day is legal and `f` does not mind it; a
+  lecturer does, and it leaves less room to move anything later. Preferring a room in the building a person
+  is already in that day would be cheap, and has not been measured.
 - **Soft preferences with weights.** `lecturer_workload_candidates.desirability` already
   demonstrates the shape a weighted preference takes in this schema; the constraint tables carry no
   weight column, which is why every rule there is hard today.
 - **Ordinary room capacity.** `rooms.capacity` and `academic_groups.students_count` are both stored,
   and the shared-place version of the constraint is already modelled as Π₆. For an ordinary room the
   rule is simpler — one class, so it is a filter on the room domain rather than an objective term —
-  and it would also give `scanBest` a better room ordering than "first free one".
+  and it would also give the scan a better room ordering than "first free one".
 - **Minimal-change rescheduling.** A term penalising distance from the current timetable would make
   "перевизначити весь розклад" usable mid-semester, where the cost of moving a class is real.
 - **Compaction as an explicit objective.** Windows measure gaps but not spread: a group with two
@@ -1547,9 +1276,7 @@ disagreement is what produced the exact statement of the window definition in §
   let a whole university be scheduled at once, across faculties, rather than one faculty at a time
   around the others.
 
-**Two things not to do**, both measured rather than argued. A **parallel portfolio** of independent
-seeds: best-of-6 beat the median by 6% (§8), which does not repay six cores. And a **population** —
-the article's memetic algorithm with crossover — is a much larger version of the same bet on
-diversity between runs, and it would need one occupancy index per individual, multiplying the memory
-by the population size. Neither is ruled out, but both should be measured against the 6% before
-anything is built.
+**One thing not to do**, measured rather than argued: let the workers of a fleet exchange schedules. In
+the C++ kernel this method was tuned in, two workers that adopted each other's best ended worse than two
+that ignored each other — sharing makes them converge on one basin, and the spread between basins is
+what best-of-k is paid from (§8a).

@@ -105,7 +105,9 @@ MainWindow::MainWindow(GraphQlClient* client, QWidget* parent)
     minutes_->setValue(60);
     minutes_->setSuffix(tr(" хв"));
     minutes_->setToolTip(tr("Довший бюджет дає кращий розклад. Пошук можна зупинити будь-коли — "
-                            "найкращий знайдений варіант зберігається."));
+                            "найкращий знайдений варіант зберігається. "
+                            "GC-ALNS розподіляє пошук на весь бюджет, тож краще вказати час, "
+                            "який ви справді готові чекати, ніж задати більший і зупинити."));
 
     threads_ = new QSpinBox(searchBox);
     threads_->setRange(0, 256);
@@ -113,6 +115,7 @@ MainWindow::MainWindow(GraphQlClient* client, QWidget* parent)
     threads_->setSpecialValueText(tr("усі ядра"));
 
     engine_ = new QComboBox(searchBox);
+    engine_->addItem(tr("GC-ALNS (закриття вікон)"), QStringLiteral("gc-alns"));
     engine_->addItem(tr("Змішаний (LAHC + відпал)"), QStringLiteral("mixed"));
     engine_->addItem(QStringLiteral("LAHC"), QStringLiteral("lahc"));
     engine_->addItem(tr("Імітація відпалу"), QStringLiteral("sa"));

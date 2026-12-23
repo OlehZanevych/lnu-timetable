@@ -14,7 +14,7 @@ run() {
     name=$(printf "n%05d-s%s" "$size" "$seed"); f="$INSTDIR/$name.json.gz"
     [[ -f "$f" ]] || continue
     pl=$(mktemp)
-    s=$(build/timetable-solve --instance "$f" --time "$TIME" --threads 2 --out "$pl" --quiet "$@")
+    s=$(build/timetable-solve --instance "$f" --time "$TIME" --threads 2 --out "$pl" --quiet --engine lahc "$@")
     node bench/score.mjs "$f" "$pl" "$s" "$label" "$TIME" 2 >> "$OUT"
     tail -n1 "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);console.log(`${r.label.padEnd(14)} ${r.instance} soft=${String(r.check.soft).padStart(5)} f=${String(r.check.objective).padStart(9)} hard=${r.check.hard} moves=${r.moves}`)})'
     rm -f "$pl"

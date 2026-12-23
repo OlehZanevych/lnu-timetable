@@ -24,9 +24,10 @@ them over the same GraphQL API and ships separately.
 **`timetable-ui/`** — Angular 21, standalone components, signals, **zoneless**. Every style is
 global and lives in `src/styles.css`.
 
-**`timetable-generator/`** — Qt 6 and C++20. A second, much longer search over the same timetabling
-problem, for the case the browser tab cannot serve: an hour rather than two minutes, and every
-faculty at once rather than one around the others. Its core has no Qt in it and runs headless.
+**`timetable-generator/`** — Qt 6 and C++20. The browser solver's search method (GC-ALNS, in both
+since December 2026) over the same timetabling problem, for the case the tab cannot serve: an hour
+rather than two minutes, and every faculty at once rather than one around the others. Its core has no
+Qt in it and runs headless.
 
 ### The two ideas everything else follows from
 

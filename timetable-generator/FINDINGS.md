@@ -1,5 +1,10 @@
 # Findings
 
+> **Read §11 first if you are deciding what to do next.** Everything below was established about the
+> *portfolio* search and holds for it. In December 2026 GC-ALNS replaced it as the default, and the central
+> claim, R1, did not survive that in its strong form: the residual was an equilibrium of the portfolio's
+> moves, not of the objective.
+
 What the optimisation campaign on the C++ timetabling solver established, organised as **claims with
 their evidence** rather than as a chronology. The chronology — every experiment in the order it was
 run, including the ones that went wrong and why — is [`CAMPAIGN-LOG.md`](CAMPAIGN-LOG.md). The
@@ -31,6 +36,7 @@ solver's own arithmetic.
 8. [Threats to validity](#8-threats-to-validity)
 9. [What could be written up, and how](#9-what-could-be-written-up)
 10. [What is still open](#10-what-is-still-open)
+11. [What GC-ALNS settled](#11-what-gc-alns-settled)
 
 ---
 
@@ -157,6 +163,8 @@ is what distinguishes the two.
 
 ## 3. Claim R1
 
+> *Superseded in part — §11.*
+>
 > **The residual вікна are a strict local optimum of the objective, not an unsearched region of the
 > space. The endgame is limited by the model, not by the search.**
 
@@ -735,3 +743,42 @@ real LNU faculty's data, reporting the residual and the share of curriculum item
 `roomIds`, would place that faculty on §4.3's curve and say immediately whether the room-domain
 finding applies to it. That is a two-minute check with an actionable answer, and it is the highest
 value-per-effort item on this list.
+
+---
+
+## 11. What GC-ALNS settled
+
+GC-ALNS (`ALGORITHM.md` §8) was developed outside this campaign, in the dissertation's kernel, and ported here
+in December 2026. `STUDY.md` §10 has the measurements. Four of the claims above have to be read against it.
+
+**R1 is half right, and the half that was right predicted this.** The enumeration of §3.1 is correct: over one
+person's day the converged incumbent *is* optimal, and the arithmetic of §3.2 explains why. The conclusion
+drawn from it — "the endgame is limited by the model, not by the search" — is false. On `n12800-s1`, where the
+portfolio ends thirty seconds at soft 40 and its best hour at 8, GC-ALNS reaches 4 in thirty seconds and **0** in under
+five minutes, under the same objective. What the enumeration could not see is that a person's day is pinned by the days of the people
+they meet, so optimality over the first says nothing about the union.
+
+**§3.4 and §10.3 named the way out.** "The escape is not a pricing problem; it is a question of whether an
+operator can express the whole exchange in a single move", and "what is missing is a *selector*". The closure
+of a gap (`ALGORITHM.md` (23)) is such a selector, and the two-day form is the one component of GC-ALNS whose
+effect is visible on its own: `f` is 29 % higher without it.
+
+**Rule 5 (§6.2) does not transfer.** §10.3 warned that such an operator would have to live in an escalation
+phase, because anything targeted takes draws from `repack` and `ruin`. In GC-ALNS half of all ruins are
+targeted, from the first second. The rule describes a portfolio in which cheap moves and a frozen acceptance bar
+leave two operators doing all the work; it is not a law about targeting.
+
+**More of the gain comes from acceptance than from targeting.** With all four gap-directed components off,
+what is left is a plain ALNS under annealing on the budget, and it already closes about three quarters of the
+distance on a logarithmic scale (`STUDY.md` §10.4). Every experiment in this file ran under late acceptance with a history of 100, or
+an annealing that did not know when the run would end (§10.2 lists `--engine sa` as unmeasured). The largest
+lever was the one component this campaign varied only by the length of its history.
+
+**The instances were part of the problem.** On the archive the two searches differ by a few dozen windows in
+twelve thousand classes, and one can argue about equilibria. On instances shaped like this university's they
+differ by a factor of two to five in `f` from about 800 classes up, and there is nothing to argue about. §4's results on instance
+properties are untouched by any of this, but they were measured with the old search and are worth repeating.
+
+**Still open.** How far 173 windows for a whole university, after fifteen minutes, are from necessary, since no
+lower bound is known there; and a real faculty's data
+(§10.5), which matters more now that the two synthetic families disagree.

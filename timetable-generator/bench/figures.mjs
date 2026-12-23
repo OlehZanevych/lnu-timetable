@@ -186,8 +186,8 @@ const emit = (name, svg, caption) => {
       body += line(pts, colours[i % colours.length], { label });
     });
     emit('budget', svgDoc(f.width, f.height, body, 'Soft cost against wall-clock budget'),
-      'The measurement this project exists for. The browser solver returns the same schedule at nine ' +
-      'minutes as at five (TIMETABLE-GENERATION.md §8); this one is still descending.');
+      'The measurement this project was built for. The browser solver of the time returned the same schedule ' +
+      'at nine minutes as at five (SOLVER-OPTIMISATION.md §5); the portfolio was still descending.');
   }
 }
 

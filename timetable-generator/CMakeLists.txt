@@ -20,6 +20,7 @@ add_library(tgcore STATIC
   src/core/instance_io.cpp
   src/core/state.cpp
   src/core/search.cpp
+  src/core/gc_alns.cpp
 )
 target_include_directories(tgcore PUBLIC src)
 find_package(Threads REQUIRED)

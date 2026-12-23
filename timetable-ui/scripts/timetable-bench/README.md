@@ -4,8 +4,14 @@ Everything needed to reproduce the measurements behind `SOLVER-OPTIMISATION.md`,
 experiments on the solver in `src/app/timetable-solver.ts`.
 
 Plain Node — no dependencies, no build step, nothing to install. The solver is loaded from its
-TypeScript source unchanged, via `node:module`'s `stripTypeScriptTypes`, so what is measured is
-literally the file the application ships (Node 22.13+ or 24+).
+TypeScript source unchanged by `load-solver.mjs`, via `node:module`'s `stripTypeScriptTypes`, so what is
+measured is literally the files the application ships (Node 22.13+ or 24+). `--solver` (or `--variant`, for
+`run.mjs`) takes any other one; both retired searches are kept in `results/` for exactly that:
+
+| file | search |
+|---|---|
+| `results/solver-before-optimisation.ts` | the article's two-phase annealing, until August 2026 |
+| `results/solver-late-acceptance.ts` | late acceptance over single moves, until December 2026 — the one `SOLVER-OPTIMISATION.md` built |
 
 ```
 node experiment.mjs --repeats 25         # the full study
@@ -38,6 +44,12 @@ Two things follow, and they are what make the numbers mean something:
 The hidden schedule is *not* optimal — it is a feasible, realistic one. The solver beating it is
 expected and is the interesting measurement.
 
+**What this archive does not test.** Filling the week slot by slot gives people short, loose days, so most
+gaps close with a single move and the shipped solver reaches f = 0 on most of it. That makes it a
+regression test, not a discriminating one. Faculties generated from this university's own proportions are
+much harder and separate searches the archive cannot (`TIMETABLE-GENERATION.md` §8);
+`timetable-generator/bench/from-tt.mjs` converts them to this format.
+
 ### What the generated data contains
 
 Structured to look like a Ukrainian HEI rather than an abstract graph:
@@ -66,6 +78,7 @@ anything, and a tight one is what a real faculty has.
 | `build.mjs` | constructs the hidden schedule and derives the raw instance from it |
 | `emit.mjs` | turns that into a `SolverProblem` plus the derived constraints and the reference schedule |
 | `validate.mjs` | **independent** scorer — re-reads a schedule from scratch and counts all nine Π terms |
+| `load-solver.mjs` | loads the solver and the search module it imports from their TypeScript sources |
 | `run.mjs` | runs one solver variant on one instance and scores it |
 | `experiment.mjs` | the full sweep: sizes × instances × repetitions, with every metric |
 | `materialise.mjs` | writes the instances to `instances/` as gzipped JSON |
@@ -74,8 +87,10 @@ anything, and a tight one is what a real faculty has.
 | `fleet-sim.mjs` | checks the UI search portfolio's completion arithmetic over every done/fail interleaving |
 | `instances/` | 50 archived instances — 10 sizes × 5 seeds, 4.1 MB |
 | `results/measurements.jsonl` | the 375 measurements taken during the optimisation study |
+| `results/gc-alns.jsonl` | the present solver on every archived instance from 400 classes up, 30 s, December 2026 |
 | `results/best-known.json` | the best soft cost recorded per instance (see below) |
 | `results/solver-before-optimisation.ts` | the solver as it was before the study, for A/B comparison |
+| `results/solver-late-acceptance.ts` | the solver the study produced, retired in December 2026 |
 
 ### Quoting a result: reference, or gap?
 
@@ -88,8 +103,10 @@ have made the number look better.
 
 The **best-known gap** is what the timetabling literature uses. ITC-2007 and its successors report
 against the best known solution rather than an optimum, because optima at these sizes are unknown.
-`bestknown.mjs` maintains that table: the lowest soft cost any feasible run has ever recorded for
-each instance, monotone, quoted as the percentage a result sits above it.
+`bestknown.mjs` maintains that table: the lowest soft cost any feasible run *of the browser solver* has ever
+recorded for each instance, monotone, quoted as the percentage a result sits above it. Most entries are now
+0, which is the optimum and not merely the best known; a percentage above zero does not exist, so there the
+gap is `null` for any other result and the soft cost itself is the figure to quote.
 
 ```bash
 node bestknown.mjs                          # rebuild from every results file
@@ -113,11 +130,12 @@ them in would silently poison exactly the instances where no corrected-metric ru
 ### `fleet-sim.mjs` — the one thing here that is not about the solver
 
 The client runs the search as a portfolio of concurrent workers (`TIMETABLE-GENERATION.md` §8a), and
-its completion rule — the run ends when every worker has returned or failed, best answer wins — is
+its completion rule — the run ends when every worker has returned or failed, or at once when one returns a
+complete timetable with f = 0, and the best answer wins — is
 the kind of arithmetic that is easy to get subtly wrong and hard to see wrong. This exercises it over
 **every** interleaving of done/fail messages for fleets of 1 to 4 (700 sequences) and asserts that
 the run always terminates, reports exactly one of result-or-error, and picks the lexicographic
-`(hard, objective)` best.
+`(unplaced, hard, objective)` best of what had arrived.
 
 ```bash
 node fleet-sim.mjs

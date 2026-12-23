@@ -1,4 +1,5 @@
-// The search.
+// `solve()` — which search runs, on how many workers, and which result is returned — and the portfolio
+// search itself. The default search, GC-ALNS, is in gc_alns.cpp; everything below describes the other.
 //
 // Shape of it, in one paragraph. A greedy most-constrained-first construction produces a starting
 // schedule; after that the run is one stochastic local search per worker, under a late-acceptance
@@ -10,7 +11,7 @@
 // rather than merely kicking: it runs a deep phase on the cluster contributing most to the
 // objective, with a growing permutation width, and perturbs only when that too comes back empty.
 //
-// Why this and not the shipped TypeScript loop. That one converges: TIMETABLE-GENERATION.md §8
+// Why this and not the TypeScript loop of the time. That one converged: SOLVER-OPTIMISATION.md §5
 // records n = 12 800 reaching soft 438 at 300 s and the identical 438 at 540 s, with 22.8 million
 // moves in between buying nothing at all. An hour-long budget is worth having only if the search
 // still has somewhere to go at minute fifty, and single-class moves under late acceptance do not.
@@ -30,6 +31,7 @@
 #include <numeric>
 #include <thread>
 
+#include "gc_alns.hpp"
 #include "hungarian.hpp"
 #include "rng.hpp"
 
@@ -40,7 +42,7 @@ using Clock = std::chrono::steady_clock;
 
 // A clash is priced far above any comfort term inside the *scan* heuristics, so a placement that
 // double-books somebody is never preferred to one that merely leaves a gap. This is a scan-ordering
-// constant, not the acceptance test's `hardWeight`, which is finite on purpose (§5.5).
+// constant, not the acceptance test's `hardWeight`, which is finite on purpose (ALGORITHM.md §3.3).
 constexpr double kClashBig = 1e9;
 constexpr double kTravelBig = 1e7;
 constexpr double kImpossible = 1e15;
@@ -929,7 +931,7 @@ bool Worker::opRepack() {
 /// side of it across, and nothing else — so proposing it directly is worth roughly the ratio of the
 /// day's slots to its holes over drawing at random.
 ///
-/// It is the min-conflicts idea applied to the soft terms. TIMETABLE-GENERATION.md §5.7 argues it for
+/// It is the min-conflicts idea applied to the soft terms. SOLVER-OPTIMISATION.md argues it for
 /// the hard ones: at n = 31 000 a uniformly drawn class is one of the guilty parties about 0.03 % of
 /// the time, so the entire remaining budget goes on polishing what is already correct. The residual
 /// here is twenty windows among twelve thousand classes, which is the same arithmetic.
@@ -2058,6 +2060,66 @@ void Worker::run() {
   rep_.operators = ops_;
 }
 
+/// The measured part of a result, read back off the timetable itself.
+void finish(const Problem& p, const std::vector<Spot>* spots, std::vector<TrajectoryPoint>&& trajectory,
+            SearchResult& r) {
+  State final(p);
+  if (spots != nullptr) final.restore(*spots);
+  r.best = final.genes();
+  r.counters = final.counters();
+  r.hard = final.hard();
+  r.objective = final.objective();
+  const Counters& c = r.counters;
+  r.soft = std::llround(static_cast<double>(c.lecWinHalves) / 2.0) +
+           std::llround(static_cast<double>(c.grpWinHalves) / 2.0) +
+           std::llround(static_cast<double>(c.mixedHalves) / 2.0);
+  for (int i = 0; i < p.movableCount; ++i) {
+    const Gene& g = r.best[static_cast<size_t>(i)];
+    if (g.movable && g.day >= 0 && g.timeIdx >= 0) ++r.placed;
+    else if (g.movable) ++r.unplaced;
+  }
+  r.trajectory = std::move(trajectory);
+  std::stable_sort(r.trajectory.begin(), r.trajectory.end(),
+                   [](const TrajectoryPoint& a, const TrajectoryPoint& b) { return a.seconds < b.seconds; });
+}
+
+/// `engine = "gc-alns"`: k independent runs of the search in gc_alns.cpp, best one returned.
+SearchResult solveGcAlns(const Problem& p, const SearchOptions& opts, Shared& sh, int threads) {
+  std::vector<TrajectoryPoint> trajectory;
+  std::mutex mu;
+  GcShared gc;
+  gc.problem = &p;
+  gc.options = &opts;
+  gc.clusters = &sh.clusters;
+  gc.started = sh.started;
+  gc.deadline = sh.deadline;
+  gc.publish = [&](const TrajectoryPoint& pt) {
+    if (opts.onProgress) opts.onProgress(pt);
+    std::lock_guard<std::mutex> lk(mu);
+    trajectory.push_back(pt);
+  };
+
+  std::vector<GcOutcome> outcomes(static_cast<size_t>(threads));
+  std::vector<std::thread> pool;
+  for (int k = 1; k < threads; ++k) pool.emplace_back([&, k] { outcomes[static_cast<size_t>(k)] = runGcAlns(gc, k); });
+  outcomes[0] = runGcAlns(gc, 0);
+  for (auto& t : pool) t.join();
+
+  SearchResult r;
+  r.totalSeconds = std::chrono::duration<double>(Clock::now() - sh.started).count();
+  size_t best = 0;
+  for (size_t k = 0; k < outcomes.size(); ++k) {
+    const GcOutcome& a = outcomes[k];
+    const GcOutcome& b = outcomes[best];
+    r.moves += a.report.moves;
+    r.workers.push_back(a.report);
+    if (Shared::better(a.unplaced, a.hard, a.objective, b.unplaced, b.hard, b.objective)) best = k;
+  }
+  r.bestWorker = static_cast<int>(best);
+  finish(p, &outcomes[best].spots, std::move(trajectory), r);
+  return r;
+}
+
 }  // namespace
 
 SearchResult solve(const Problem& p, const SearchOptions& opts) {
@@ -2070,6 +2132,7 @@ SearchResult solve(const Problem& p, const SearchOptions& opts) {
 
   int threads = opts.threads > 0 ? opts.threads : static_cast<int>(std::thread::hardware_concurrency());
   if (threads < 1) threads = 1;
+  if (opts.engine == "gc-alns") return solveGcAlns(p, opts, sh, threads);
 
   std::vector<std::unique_ptr<Worker>> workers;
   workers.reserve(static_cast<size_t>(threads));
@@ -2111,25 +2174,8 @@ SearchResult solve(const Problem& p, const SearchOptions& opts) {
     if (bestK < 0) bestK = sh.bestWorker;
   }
 
-  State final(p);
-  if (pick != nullptr) final.restore(*pick);
-  r.best = final.genes();
-  r.counters = final.counters();
-  r.hard = final.hard();
-  r.objective = final.objective();
   r.bestWorker = bestK < 0 ? 0 : bestK;
-  const Counters& c = r.counters;
-  r.soft = std::llround(static_cast<double>(c.lecWinHalves) / 2.0) +
-           std::llround(static_cast<double>(c.grpWinHalves) / 2.0) +
-           std::llround(static_cast<double>(c.mixedHalves) / 2.0);
-  for (int i = 0; i < p.movableCount; ++i) {
-    const Gene& g = r.best[static_cast<size_t>(i)];
-    if (g.movable && g.day >= 0 && g.timeIdx >= 0) ++r.placed;
-    else if (g.movable) ++r.unplaced;
-  }
-  r.trajectory = std::move(sh.trajectory);
-  std::stable_sort(r.trajectory.begin(), r.trajectory.end(),
-                   [](const TrajectoryPoint& a, const TrajectoryPoint& b) { return a.seconds < b.seconds; });
+  finish(p, pick, std::move(sh.trajectory), r);
   return r;
 }
 

@@ -243,7 +243,6 @@ const PHASE_LABELS: Record<string, string> = {
   CONSTRUCT: 'Початкове розміщення занять',
   REPAIR: 'Усунення накладок',
   WINDOWS: 'Зменшення вікон у розкладі',
-  PERTURB: 'Перезапуск пошуку',
   DONE: 'Завершено'
 };
 
@@ -371,6 +370,14 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   genOpen = signal(false);
   genStage = signal<GenerationStage>('loading');
   genProgress = signal<SolverProgress | null>(null);
+  /**
+   * The best progress message that **carried a timetable**, which is what «Зупинити» plans against.
+   *
+   * Kept apart from `genProgress` because most messages carry none — one arrives about eight times a
+   * second and a schedule rides along with roughly one a second — so reading the schedule off the
+   * *latest* message found nothing seven times out of eight, and stopping threw the run away.
+   */
+  private genSnapshot: SolverProgress | null = null;
   genResult = signal<SolverResult | null>(null);
   genPlan = signal<Plan | null>(null);
   genError = signal('');
@@ -382,12 +389,10 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    * The search runs as a **portfolio**: several workers on the same problem with different seeds,
    * and the best answer wins.
    *
-   * Measured, one instance at one budget across four seeds gives 438 / 510 / 547 / 665 — a 52%
-   * spread, because a stochastic local search converges into whichever basin its trajectory reaches
-   * and the basins differ. Best-of-four therefore beats the median by about 20% at **no cost in
-   * wall clock**, provided the runs are concurrent. Splitting one budget across four sequential
-   * runs instead is 4.3x *worse*, so the concurrency is not incidental to the gain, it is the whole
-   * of it: each worker must get the full budget.
+   * One instance at one budget ends at 26 / 33 / 43 windows on three seeds, because a stochastic search
+   * settles in whichever basin its trajectory reaches and the basins differ. The best of several costs
+   * nothing in wall clock, provided the runs are concurrent and each gets the **full** budget: splitting
+   * one budget across sequential runs gives up more than the choice between them returns.
    *
    * One core is deliberately left to the page, which still has a modal animating on it.
    */
@@ -1019,6 +1024,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     this.genResult.set(null);
     this.genPlan.set(null);
     this.genProgress.set(null);
+    this.genSnapshot = null;
     this.applyDone.set(0);
     this.applyTotal.set(0);
     this.genStage.set('loading');
@@ -1297,7 +1303,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
       // reaches the initial bundle. The page will not repaint until the budget is spent, which is
       // exactly why the worker exists.
       const { solveTimetable } = await import('./timetable-solver');
-      const result = solveTimetable(problem, options, (p) => this.genProgress.set(p), () => this.cancelRequested);
+      const result = solveTimetable(problem, options, (p) => this.onProgress(p), () => this.cancelRequested);
       this.onSolved(result);
       return;
     }
@@ -1331,8 +1337,8 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     let fleet = Math.max(1, Math.min(4, cores - 1));
     // Every worker holds its own copy of the schedule and its indexes. Measured under Node, a
     // 12,800-class instance costs about 250 MB of heap per search, so four of them would ask a
-    // browser tab for a gigabyte to win 20% — a trade worth making at faculty scale and not at
-    // university scale. A faculty is a few thousand classes and stays on the full fleet.
+    // browser tab for a gigabyte — a trade worth making at faculty scale and not at university
+    // scale. A faculty is a few thousand classes and stays on the full fleet.
     if (blocks > 8000) fleet = Math.min(fleet, 2);
     else if (blocks > 4000) fleet = Math.min(fleet, 3);
     return fleet;
@@ -1354,31 +1360,49 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    * Progress from whichever worker is currently ahead.
    *
    * The modal shows one search, not k, because k progress bars would say nothing a reader can act
-   * on — and because the snapshot attached to these messages is what «Зупинити й показати
-   * результат» plans against, so it has to be the best schedule anyone has found, not the most
-   * recent. Ties go to the newer message, which keeps the iteration counter moving.
+   * on. Ties go to the newer message, which keeps the iteration counter moving. A message with a
+   * schedule in it is also kept, by the same rule, as what «Зупинити й показати результат» will use.
    */
   private onProgress(p: SolverProgress) {
-    const cur = this.genProgress();
-    if (cur) {
-      const better = p.hardTotal < cur.hardTotal
-        || (p.hardTotal === cur.hardTotal && p.objective <= cur.objective);
-      if (!better) return;
-    }
-    this.genProgress.set(p);
+    const beats = (cur: SolverProgress | null): boolean => {
+      // The preparation message describes the timetable as it stood before the run, not a candidate.
+      if (!cur || cur.phase === 'PREPARE') return true;
+      if (p.phase === 'PREPARE') return false;
+      return this.compareOutcomes(p.unplaced, p.hardTotal, p.objective,
+                                  cur.unplaced, cur.hardTotal, cur.objective) <= 0;
+    };
+    if (p.assignments?.length && beats(this.genSnapshot)) this.genSnapshot = p;
+    if (beats(this.genProgress())) this.genProgress.set(p);
   }
 
-  /** A worker finished. The run is over when all of them have, and the best answer wins. */
+  /**
+   * The order every "is this better" here uses, and the one the solver picks its own incumbent by:
+   * fewest classes with no place, then fewest violations, then f(σ). A missing class appears in no Π
+   * term, so without the first of those a timetable that dropped one would win on the other two.
+   */
+  private compareOutcomes(unA: number, hardA: number, fA: number, unB: number, hardB: number, fB: number): number {
+    return unA - unB || hardA - hardB || fA - fB;
+  }
+
+  /**
+   * A worker finished. The run is over when all of them have, and the best answer wins — or at once,
+   * when this one is a complete timetable with f(σ) = 0: a small faculty reaches that in a second, no
+   * other seed can beat it, and the rest of the fleet would spend the whole budget finding out.
+   */
   private onWorkerDone(result: SolverResult) {
     if (!this.genBusy) return;
+    if (result.objective === 0 && result.unplaced.length === 0) {
+      this.terminateWorkers();
+      this.onSolved(result);
+      return;
+    }
     this.finished.push(result);
     this.finishIfFleetIdle();
   }
 
   /**
-   * The run ends when every worker has either returned or failed, and the best answer wins —
-   * lexicographically by `(hard, objective)`, the same order the solver picks its own incumbent by,
-   * because a schedule with fewer clashes beats a prettier one whatever it costs in windows.
+   * The run ends when every worker has either returned or failed, and the best answer wins, by
+   * `compareOutcomes`.
    */
   private finishIfFleetIdle() {
     if (this.finished.length + this.failures < this.fleetSize) return;
@@ -1386,8 +1410,8 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
 
     let best = this.finished[0];
     for (const r of this.finished) {
-      const bh = this.hardOf(best.violations), rh = this.hardOf(r.violations);
-      if (rh < bh || (rh === bh && r.objective < best.objective)) best = r;
+      if (this.compareOutcomes(r.unplaced.length, this.hardOf(r.violations), r.objective,
+                               best.unplaced.length, this.hardOf(best.violations), best.objective) < 0) best = r;
     }
     this.terminateWorkers();
     this.onSolved(best);
@@ -1462,8 +1486,8 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    *
    * The solver is one synchronous loop, so the worker cannot read a `cancel` message until it has
    * finished — posting one would do nothing for up to two minutes. Terminating is the only thing
-   * that actually stops it, which is why every progress message carries the best schedule so far:
-   * «Зупинити» keeps that and drops the worker.
+   * that actually stops it, which is why a progress message carries the best schedule so far about
+   * once a second: «Зупинити» keeps the last of those and drops the worker.
    */
   private stopSolver() {
     this.cancelRequested = true;
@@ -1476,19 +1500,29 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     this.workers = [];
   }
 
-  /** Stop early and plan whatever the last progress message carried. */
+  /** Stop early and plan the best timetable any progress message has carried so far. */
   stopAndShow() {
-    const p = this.genProgress();
+    const p = this.genSnapshot;
     this.stopSolver();
     if (!p?.assignments?.length) {
       this.genOpen.set(false);
       return;
     }
+    const missing = new Set(p.assignments.filter((a) => !a.placement).map((a) => a.key));
     const partial: SolverResult = {
       assignments: p.assignments,
       objective: p.objective,
       violations: p.violations,
-      unplaced: [],
+      // The snapshot says which classes it has no place for; the solver would have said why. An empty list
+      // here read as "everything was placed", which is the one thing a stopped run may not imply.
+      unplaced: this.pendingBlocks
+        .filter((b) => missing.has(b.key))
+        .map((b) => ({
+          key: b.key,
+          courseName: b.courseName,
+          hourType: b.hourType,
+          reason: 'пошук зупинено раніше, ніж для заняття знайшлося місце'
+        })),
       conflicts: [],
       iterations: p.iteration,
       elapsedMs: p.elapsedMs,

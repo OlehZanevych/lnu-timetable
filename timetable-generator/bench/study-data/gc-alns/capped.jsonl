@@ -1,0 +1,3 @@
+{"label":"gc-alns","inst":"n03200-s1 capped","seed":1,"time":30000,"threads":2,"feasible":true,"hard":0,"filters":{"unplaced":0,"badRoom":0,"badBellSet":0,"constraintBreaches":0,"duplicates":0},"soft":1,"f":5}
+{"label":"gc-alns","inst":"n03200-s2 capped","seed":2,"time":30000,"threads":2,"feasible":true,"hard":0,"filters":{"unplaced":0,"badRoom":0,"badBellSet":0,"constraintBreaches":0,"duplicates":0},"soft":0,"f":0}
+{"label":"gc-alns","inst":"n03200-s3 capped","seed":3,"time":30000,"threads":2,"feasible":true,"hard":0,"filters":{"unplaced":0,"badRoom":0,"badBellSet":0,"constraintBreaches":0,"duplicates":0},"soft":0,"f":0}

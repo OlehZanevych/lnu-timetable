@@ -1,5 +1,9 @@
 # Optimization ideas
 
+> **Every idea here is about the portfolio search**, which stopped being the default in December 2026. The one
+> its campaign recommended above all, an atomic multi-class exchange, exists: it is what GC-ALNS does
+> (`FINDINGS.md` §11). Check an idea against that section before spending a budget on it.
+
 A catalogue of candidate improvements to the C++ solver, written to be **executed by an automated
 campaign**: each idea is stated as a hypothesis with a precise specification, the place in the code
 it hooks into, the flags it should hide behind, and the measurement that decides it. The campaign

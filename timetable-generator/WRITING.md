@@ -10,6 +10,15 @@ facts.
 
 ---
 
+> **Written about the portfolio search, before GC-ALNS became the default** (`ALGORITHM.md` §8, `STUDY.md` §10).
+> A manuscript about the present solver has to be planned again from `STUDY.md` §10 and `FINDINGS.md` §11. Of the
+> three contributions below, (1) stands; (2) stands as a statement about late acceptance, but its slogan — "a
+> long budget is bought with attempts, not with tolerance" — does not, because tolerance scheduled on the budget
+> bought more; (3) stands. In the table of §3, C13 and C15 describe the portfolio only. Commands in §6 that
+> measure the portfolio now need `--engine lahc`.
+
+---
+
 ## 1. What the contribution is
 
 Be honest about the shape of it. This is **not** a new metaheuristic. It is a portfolio of known

@@ -40,13 +40,25 @@ void usage() {
                "  --seed N             base PRNG seed\n"
                "  --out FILE           write the placement list here\n"
                "  --log FILE           write the run's trajectory here (.jsonl or .csv)\n"
-               "  --engine E           lahc | sa | dlas  (default lahc)\n"
+               "  --engine E           gc-alns | lahc | sa | dlas | mixed  (default gc-alns)\n"
                "  --keep               keep existing placements; only schedule what has none\n"
-               "  --no-chain --no-lns --no-repack --no-kopt --no-kempe --no-cluster\n"
+               "  --no-repack --no-kopt --no-cluster   drop one operator, or the communities (every engine)\n"
+               "  --kopt-k N           classes the permutation operator exchanges at once (every engine)\n"
+               "\n"
+               "  gc-alns only:\n"
+               "  --gc-t0 X --gc-cooling X    starting temperature / f, and final over starting\n"
+               "  --gc-ruin X --gc-ruin-min N largest ruin as a multiple of sqrt(classes); smallest, in classes\n"
+               "  --gc-two-day X       share of ruins that take the two-day closure\n"
+               "  --gc-rescue X        share of ruins aimed at an unplaced class, while there is one\n"
+               "  --no-gc-pricing --no-gc-shift --no-gc-closure   the other three components, off\n"
+               "  --no-gc-mixed        leave mixed online days out of the pricing\n"
+               "\n"
+               "  the portfolio (lahc, sa, dlas, mixed) only:\n"
+               "  --no-chain --no-lns --no-kempe\n"
                "  --dayfix             enable the exhaustive (entity, day) re-pack (measured: worse)\n"
                "  --winfix             enable the window-directed move (measured: worse)\n"
                "  --cost-aware         select operators by reward per unit work (measured: worse)\n"
-               "  --simple             move and targeted swap only, as the browser solver runs\n"
+               "  --simple             move and targeted swap only, as the browser solver ran until 12.2026\n"
                "  --lahc-canonical     write the current cost back into the LAHC slot (Burke-Bykov)\n"
                "  --no-cooperate       workers do not adopt one another's schedules\n"
                "  --restart-after N    moves without an incumbent before a fresh construction (0 = off)\n"
@@ -58,7 +70,6 @@ void usage() {
                "  --kick-min N --kick-max N   adaptive kick strength, in classes\n"
                "  --stagnation N       moves without a new incumbent before a kick\n"
                "  --kopt-extra N       free placements added to the permutation pool (0 = pure permutation)\n"
-               "  --kopt-k N           widest permutation the deep phase escalates to\n"
                "  --quiet\n");
 }
 
@@ -66,8 +77,19 @@ void usage() {
 
 int main(int argc, char** argv) {
   Args a;
+  // A flag that belongs to the other search would otherwise be accepted and do nothing, which in a
+  // benchmark script reads as "this mechanism is worth exactly zero".
+  std::string portfolioFlag, gcFlag;
+  static const char* const kPortfolioOnly[] = {
+      "--no-chain", "--no-lns", "--no-kempe", "--no-dayfix", "--dayfix", "--no-winfix", "--winfix",
+      "--cost-aware", "--simple", "--lahc", "--lahc-canonical", "--no-cooperate", "--restart-after",
+      "--no-restart-fresh", "--no-recombine", "--recombine", "--recombine-rate", "--pool", "--no-ils",
+      "--ils", "--ils-after", "--ils-focus", "--ils-reanchor", "--ils-descent", "--no-restart",
+      "--kick-min", "--kick-max", "--stagnation", "--kopt-extra"};
   for (int i = 1; i < argc; ++i) {
     const std::string s = argv[i];
+    for (const char* f : kPortfolioOnly) if (s == f) portfolioFlag = s;
+    if (s.rfind("--gc-", 0) == 0 || s.rfind("--no-gc-", 0) == 0) gcFlag = s;
     const auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string{}; };
     if (s == "--instance") a.instance = next();
     else if (s == "--problem") a.problemFile = next();
@@ -110,6 +132,16 @@ int main(int argc, char** argv) {
     else if (s == "--stagnation") a.opts.stagnationMoves = std::stoll(next());
     else if (s == "--kopt-extra") a.opts.koptExtra = std::stoi(next());
     else if (s == "--kopt-k") a.opts.koptK = std::stoi(next());
+    else if (s == "--gc-t0") a.opts.gcT0 = std::stod(next());
+    else if (s == "--gc-cooling") a.opts.gcCooling = std::stod(next());
+    else if (s == "--gc-ruin") a.opts.gcRuinScale = std::stod(next());
+    else if (s == "--gc-ruin-min") a.opts.gcRuinMin = std::stoi(next());
+    else if (s == "--gc-two-day") a.opts.gcTwoDay = std::stod(next());
+    else if (s == "--gc-rescue") a.opts.gcRescue = std::stod(next());
+    else if (s == "--no-gc-pricing") a.opts.gcPricing = false;
+    else if (s == "--no-gc-mixed") a.opts.gcPriceMixed = false;
+    else if (s == "--no-gc-shift") a.opts.gcShift = false;
+    else if (s == "--no-gc-closure") a.opts.gcDayClosure = false;
     else if (s == "--simple") {
       // Everything but the two single-class neighbourhoods — the shape of the search the browser
       // solver runs, for the ablation table.
@@ -127,6 +159,19 @@ int main(int argc, char** argv) {
     else { std::fprintf(stderr, "unknown option %s\n", s.c_str()); usage(); return 2; }
   }
   if (a.instance.empty() && a.problemFile.empty()) { usage(); return 2; }
+  const bool gc = a.opts.engine == "gc-alns";
+  if (!gc && a.opts.engine != "lahc" && a.opts.engine != "sa" && a.opts.engine != "dlas" && a.opts.engine != "mixed") {
+    std::fprintf(stderr, "unknown engine %s\n", a.opts.engine.c_str());
+    return 2;
+  }
+  if (gc && !portfolioFlag.empty()) {
+    std::fprintf(stderr, "%s belongs to the portfolio search: add --engine lahc\n", portfolioFlag.c_str());
+    return 2;
+  }
+  if (!gc && !gcFlag.empty()) {
+    std::fprintf(stderr, "%s belongs to --engine gc-alns\n", gcFlag.c_str());
+    return 2;
+  }
 
   try {
     Json root = Json::parseFile(a.instance.empty() ? a.problemFile : a.instance);
