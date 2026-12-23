@@ -130,7 +130,16 @@ BucketStat State::recompute(size_t bid) const {
     }
   }
 
-  if (isRoom) return out;
+  if (isRoom) {
+    // A room has no вікно to count, but its occupancy is what lets a scan rule a room free without
+    // walking the classes in it.
+    for (int32_t idx : b) {
+      const Gene& g = genes_[static_cast<size_t>(idx)];
+      if (inWeek(g.parity, 1)) out.occNum |= g.mask;
+      if (inWeek(g.parity, 2)) out.occDen |= g.mask;
+    }
+    return out;
+  }
 
   // Π₇/Π₈ — a вікно is a whole пара the entity was free for. The union of the day's occupied
   // elementary intervals, spanned from first to last, minus what is occupied, intersected with the
@@ -150,8 +159,11 @@ BucketStat State::recompute(size_t bid) const {
     }
     const int w = occ.empty() ? 0 : (occ.span() & ~occ & p_.bellStartTicks).popcount();
     if (week == 1) { out.winNum = w; out.occNum = occ; } else { out.winDen = w; out.occDen = occ; }
-    if (isGrp && anyOnline && anyInPlace) {
-      if (week == 1) out.mixNum = 1; else out.mixDen = 1;
+    if (isGrp) {
+      out.kinds |= static_cast<uint8_t>(((anyOnline ? 1 : 0) | (anyInPlace ? 2 : 0)) << (week == 1 ? 0 : 2));
+      if (anyOnline && anyInPlace) {
+        if (week == 1) out.mixNum = 1; else out.mixDen = 1;
+      }
     }
   }
   return out;

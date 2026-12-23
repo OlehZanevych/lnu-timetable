@@ -7,22 +7,21 @@
 // script, at the same moment, on the same instance, and scored by the same validator. A claim of the
 // form "n× better" is only worth making when both sides were timed by the same clock.
 //
-// The solver is loaded from its TypeScript source unchanged, via `node:module`'s
-// `stripTypeScriptTypes`, exactly as `timetable-bench/run.mjs` does — so what is measured is
-// literally the file the application ships (Node 22.13+ or 24+).
+// The solver is loaded from its TypeScript source unchanged, by the loader `timetable-bench` uses —
+// so what is measured is literally the file the application ships (Node 22.13+ or 24+). `--solver`
+// names another one, such as the archived `results/solver-late-acceptance.ts`.
 //
 //   node bench/run-ts.mjs --instance ../timetable-ui/scripts/timetable-bench/instances/n12800-s1.json.gz \
 //        --time 30000 --workers 4 --out bench/results/ts.jsonl
 import { readFileSync, appendFileSync, mkdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { basename, dirname, resolve } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
-import { stripTypeScriptTypes } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { fork } from 'node:child_process';
 import { validate } from '../../timetable-ui/scripts/timetable-bench/validate.mjs';
+import { loadSolver } from '../../timetable-ui/scripts/timetable-bench/load-solver.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SOLVER = resolve(here, '../../timetable-ui/src/app/timetable-solver.ts');
 
 const argv = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -31,12 +30,7 @@ for (let i = 2; i < process.argv.length; i++) {
   const nx = process.argv[i + 1];
   argv[a.slice(2)] = nx && !nx.startsWith('--') ? (i++, nx) : true;
 }
-
-async function loadSolver() {
-  const js = stripTypeScriptTypes(readFileSync(SOLVER, 'utf8'),
-                                  { mode: 'strip', sourceUrl: pathToFileURL(SOLVER).href });
-  return import(`data:text/javascript;base64,${Buffer.from(js, 'utf8').toString('base64')}`);
-}
+const SOLVER = resolve(process.env.TG_TS_SOLVER ?? argv.solver ?? resolve(here, '../../timetable-ui/src/app/timetable-solver.ts'));
 
 /** The archive stores Maps flattened to arrays; the solver wants real Maps. */
 function hydrate(problem) {
@@ -59,7 +53,7 @@ function readArchive(file) {
 // only honest way to compare a k-worker browser fleet with a k-thread C++ run.
 if (process.env.TG_TS_CHILD) {
   const { instance, time, seed } = JSON.parse(process.env.TG_TS_CHILD);
-  const mod = await loadSolver();
+  const mod = await loadSolver(SOLVER);
   const archive = readArchive(instance);
   const res = mod.solveTimetable(hydrate(archive.problem), { timeLimitMs: Number(time), seed });
   const placements = res.assignments.filter((a) => a.placement).map((a) => ({ key: a.key, ...a.placement }));
@@ -93,7 +87,7 @@ const results = await Promise.all(Array.from({ length: workers }, (_, i) => new 
   const child = fork(fileURLToPath(import.meta.url), [], {
     execArgv: ['--max-old-space-size=3072'],
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    env: { ...process.env, TG_TS_CHILD: JSON.stringify({ instance, time, seed: 20260802 + i * 7919 }) },
+    env: { ...process.env, TG_TS_SOLVER: SOLVER, TG_TS_CHILD: JSON.stringify({ instance, time, seed: 20260802 + i * 7919 }) },
   });
   let payload = null;
   child.on('message', (m) => { payload = m; });

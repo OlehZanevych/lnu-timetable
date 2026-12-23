@@ -35,7 +35,7 @@ struct RunRequest {
     qint64 timeLimitMs = 60000;
     int threads = 0;
     quint64 seed = 20260802;
-    QString engine = QStringLiteral("mixed");
+    QString engine = QStringLiteral("gc-alns");
     QString logDirectory;
 };
 

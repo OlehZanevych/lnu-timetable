@@ -65,6 +65,10 @@ struct BucketStat {
   int32_t mixNum = 0;
   int32_t mixDen = 0;
   int32_t overflow = 0;
+  /// Which kinds of class the day holds, for a group: bit 0 online and bit 1 in a place in the
+  /// numerator week, bits 2 and 3 the same in the denominator week. A day is mixed when both bits of
+  /// a week are set, so whether one more class would mix it reads off these.
+  uint8_t kinds = 0;
   Mask occNum;
   Mask occDen;
 };
@@ -181,6 +185,20 @@ class State {
   const std::vector<int32_t>& lecBucket(int l, int d) const { return buckets_[lecBase_ + static_cast<size_t>(l) * kDayStride + static_cast<size_t>(d)]; }
   const std::vector<int32_t>& grpBucket(int g, int d) const { return buckets_[grpBase_ + static_cast<size_t>(g) * kDayStride + static_cast<size_t>(d)]; }
   const std::vector<int32_t>& roomBucket(int r, int d) const { return buckets_[roomBase_ + static_cast<size_t>(r) * kDayStride + static_cast<size_t>(d)]; }
+
+  // ── people, as one index space ────────────────────────────────────────────
+  //
+  // A *person* is a lecturer or a group: the two families that can have a вікно. Lecturers come
+  // first and groups follow, which is also how their buckets are laid out, so person `e` on day `d`
+  // is bucket `e·8 + d` whichever of the two it is.
+  int personOfLecturer(int l) const { return l; }
+  int personOfGroup(int g) const { return p_.nLecturers + g; }
+  bool personIsGroup(int e) const { return e >= p_.nLecturers; }
+  static size_t personBucketId(int e, int d) { return static_cast<size_t>(e) * kDayStride + static_cast<size_t>(d); }
+  const std::vector<int32_t>& personBucket(int e, int d) const { return buckets_[personBucketId(e, d)]; }
+  /// The cached statistic of a bucket. Only meaningful between a `flush` and the next `placeRaw`.
+  const BucketStat& personStat(int e, int d) const { return stats_[personBucketId(e, d)]; }
+  const BucketStat& roomStat(int r, int d) const { return stats_[roomBucketId(r, d)]; }
 
   // ── snapshots ─────────────────────────────────────────────────────────────
   void snapshotInto(std::vector<Spot>& out) const;

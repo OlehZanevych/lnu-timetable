@@ -5,11 +5,10 @@ A third project in this repository, next to [`timetable/`](../timetable/README.m
 signs in to the service, reads the whole timetabling problem in one request, searches for a schedule
 in C++ for as long as it is given, and writes the answer back.
 
-It exists for one reason, and the reason is a measurement. The browser solver converges:
-[`TIMETABLE-GENERATION.md`](../timetable-ui/TIMETABLE-GENERATION.md) §8 records n = 12 800 reaching
-soft 913 at two minutes, 438 at five, and **438 again at nine**, with 22.8 million moves in between
-buying nothing at all. A deanery that is willing to leave a machine running overnight has nowhere to
-spend that time. This is where it spends it.
+It exists for two things the browser tab cannot do. It schedules the **whole university at once** instead of
+one faculty around the others, and it searches for **as long as it is given**, on every core, instead of two
+minutes in a tab. Since December 2026 both run the same method, GC-ALNS; before that the browser's search
+stopped improving after five minutes, which is how this project started.
 
 | | |
 |---|---|
@@ -49,52 +48,58 @@ solver is measured with. The solver's own counters are recorded but never quoted
 sessions; `soft` is Π₇ + Π₈ + Π₉ (lecturer windows, group windows, mixed online days), which is what
 remains once a schedule is feasible.
 
-**Thirty seconds, median of three seeds, two cores, two workers each.** Both solvers on the same
-host at the same moment, both scored by the same validator — the earlier version of this table
-quoted the JavaScript figures from `TIMETABLE-GENERATION.md` §8, which were honest but measured on
-another day, and a claim of the form "n× better" is only worth making when one clock timed both.
-`STUDY.md` §5 is the experiment.
+**The search.** Since December 2026 the default is **GC-ALNS**, a large-neighbourhood search from the
+dissertation; what it replaced, a portfolio of seven neighbourhoods under late acceptance, is still there as
+`--engine lahc` and in the application's «Алгоритм» list. [`STUDY.md`](STUDY.md) §10 is the experiment behind the
+change.
 
-| n | JS solver | this solver | reference schedule |
+**Faculties shaped like this university's**, thirty seconds, two cores, two workers, three seeds — median
+soft, and mean `f(σ)`:
+
+| instance | classes | portfolio | GC-ALNS | `f`: portfolio | GC-ALNS |
+|---|---|---|---|---|---|
+| ХФ | 335 | 6 | 6 | 260 | 340 |
+| БФ | 549 | 13 | **11** | 727 | **560** |
+| ЕКФ | 731 | 27 | **26** | 4 462 | **3 088** |
+| ФЕКТ | 869 | 34 | **21** | 10 300 | **4 040** |
+| ФлФ | 1 089 | 50 | **31** | 23 918 | **6 960** |
+| ФПМІ | 1 168 | 54 | **29** | 18 608 | **7 055** |
+| four faculties at once | 3 317 | 147 | **101** | 172 230 | **76 142** |
+| **the whole university** | 10 325 | 578 | **251** | 2 142 507 | **453 938** |
+
+Over all eleven instances of the set it wins 28 of 33 paired runs and loses 3, and `f` is 57 % lower in the
+geometric mean. The advantage grows with the problem: none at three hundred classes, a factor of 4.7 for the
+university. Every run of both is feasible, with every class placed.
+
+**The synthetic archive**, same conditions, one run on each of three instances per size, soft:
+
+| n | portfolio | GC-ALNS | reference schedule |
 |---|---|---|---|
-| 400 | 2 | **0** | 377 |
-| 800 | 16 | **0** | 754 |
-| 1 600 | 34 | **0** | 1 580 |
-| 3 200 | 207 | **1** | 3 164 |
-| 6 400 | 959 | **7** | 6 168 |
-| 12 800 | 10 764 | **16** | 12 439 |
+| 400, 1 600 | 0 / 0 / 0 | 0 / 0 / 0 | 377, 1 580 |
+| 3 200 | 1 / 0 / 0 | **0 / 0 / 0** | 3 164 |
+| 6 400 | 11 / 11 / 5 | **0 / 3 / 0** | 6 168 |
+| 12 800 | 40 / 26 / 26 | **4 / 4 / 2** | 12 439 |
 
-At n ≤ 1 600 it reaches **f(σ) = 0** — no hard violations, no windows, no mixed days — and exits
-early, in about a second. That exit had never fired at faculty scale before, and since f ≥ 0 it is
-not "better", it is the optimum.
+These instances are built **backwards**, around a hidden feasible schedule, so a perfect answer provably
+exists, and since f ≥ 0 a run that reaches zero has found the optimum and stops at once. They are also easy in
+a way real faculties are not (`STUDY.md` §10.1), which is why the first table comes first.
 
-The last column is worth reading twice. The instances are built **backwards**, around a hidden
-feasible schedule (`timetable-bench/README.md` explains why), so a perfect answer provably exists and
-the hidden schedule's own soft cost is a yardstick: a realistic, human-plausible timetable. Being
-780× better than it at n = 12 800 is not the interesting claim; reaching zero at 1 600 is.
+**What a longer budget buys**, one run per cell, two cores:
 
-**Where the budget goes.** The measurement this project was built for, one run per rung, two cores:
-
-| instance | 60 s | 300 s | 900 s | 3 600 s |
+| instance | search | 60 s | 300 s | 900 s |
 |---|---|---|---|---|
-| n = 12 800 | 26 | 14 | 11 | **8** |
-| n = 6 400, tight | 15 | 21 | 18 | **10** |
+| `n12800-s1`, archive | portfolio | 29 | 7 | 3 |
+| | GC-ALNS | **3** | **0**, in 272 s | **0**, in 860 s |
+| the university, 10 325 classes | portfolio | 436 | 363 | 344 |
+| | GC-ALNS | **216** | **181** | **173** |
 
-An hour returns a third of the windows the first minute did. That sentence was **false** until the
-work recorded in `STUDY.md` §6a: before it, this same run returned 37 at sixty seconds and 37 at
-three hundred — the same schedule, after sixteen million further candidates. The tight instance's
-non-monotone middle is not noise to be smoothed away either; each rung is one run, and the
-run-to-run spread at a fixed budget is comparable to the difference between neighbouring rungs
-(§6a again). Re-run it with `bench/budget-ladder.sh`; the numbers on your hardware will be better
-than these, which come from two cores.
+GC-ALNS finds the **optimum** of the largest archived instance, a week without a single window for 12 800
+classes, inside five minutes. For the university one minute of it is better than fifteen of the portfolio,
+and time keeps paying, though less and less.
 
-**Throughput.** About 86 000 candidates per second per thread at n = 3 200 and 65 000 at n = 12 800,
-against the TypeScript fleet's 16 000 per worker at the same size. The factor is roughly four, not
-the hundred a naive port would suggest — the JavaScript solver is already carefully written — and it
-is not where the difference comes from: the quality gap at that size is a factor of six hundred.
-Most of it comes from §*How it works* below, and the ablation in `STUDY.md` §4 makes the point
-numerically — `--simple`, which is this solver reduced to the browser solver's two neighbourhoods,
-makes **ten times** the candidates and is **fifteen times** worse.
+**Throughput** is about 33 000 candidates a second over two workers for the whole university, against the
+portfolio's 70 000; each lifts up to several dozen classes. The number is worth knowing only for not reading
+anything into it.
 
 ---
 
@@ -146,7 +151,32 @@ the window term cheap to *probe*: "what would this class cost that entity's day?
 with no scan of the bucket at all. That probe is what the construction and every large neighbourhood
 steer by.
 
-### Seven neighbourhoods, chosen by reward per unit of work
+### The search: lift a few dozen classes, put them back, cool down on time
+
+A candidate of GC-ALNS lifts between three classes and 0.55·√n of them — 17 at a thousand classes, 55 for the
+university — re-inserts each at the best place it now has, and keeps the result by simulated annealing. Three
+decisions carry it, and [`ALGORITHM.md`](ALGORITHM.md) §8 states them formally.
+
+- **The temperature is a function of the budget already spent**, not of how many candidates have been tried.
+  Ten seconds and an hour both end cold and neither goes cold early, so there is no stagnation to escape from:
+  no kicks, no restarts, no deep phase. This frame accounts for about three quarters of the improvement
+  over the portfolio.
+- **What is lifted together.** A window in one lecturer's Tuesday is held open by the groups in front of them,
+  whose own Tuesdays are packed against other lecturers. Half of all ruins, the operator that does most of
+  the work, therefore lift a **two-day closure**: that person's classes on the bad day and on another, and the classes of everyone they meet on
+  both. Without it `f` is 29 % higher.
+- **What a gap costs.** `f` squares its counters, so the forty-first window is dearer than the first. The
+  insertion scan charges the current slope instead of the constant weights β.
+
+Around those: a block shift that slides a whole run of classes into the gap beside it, a permutation operator
+(below), a re-pack of one person's day, a rescue move for a class that has no place at all, and weights that
+choose between them by credit per draw. Workers run **independently** and the best one wins; the first to reach
+f = 0 stops the rest.
+
+### The portfolio: `--engine lahc | sa | dlas | mixed`
+
+The search before that, kept because every result in `STUDY.md` §§2–9 is about it and because it fails
+differently. Seven neighbourhoods, chosen by reward per unit of work:
 
 | | |
 |---|---|
@@ -162,12 +192,9 @@ Selection is a bandit over these seven, in segments of 4 000 candidates, with th
 the **work** the operator cost — measured in recomputed buckets, which the state counts for free. A
 large neighbourhood therefore has to earn its price rather than merely be occasionally spectacular.
 
-Measured at n = 12 800 over five minutes, the bandit settles on `repack` and `ruin` carrying most of
-the improvement, `chain` third, and `kempe` down to about a tenth of the calls it starts with.
-
 #### The permutation operator
 
-This is the answer to "the search has stopped finding anything". Take `k` classes; lift all of them
+Shared by both searches. Take `k` classes; lift all of them
 out of the schedule; the cost of putting class *r* at placement *q* is then readable on its own, so
 the best assignment is a **linear assignment problem**, solved exactly by the Hungarian method in
 O(k³). The relaxation ignores the residual coupling *between* the k, so what follows it is an exact
@@ -191,9 +218,9 @@ propagation: classes that share a lecturer or a group, grouped so that a large n
 aimed at a part of the timetable that actually interacts. A class is of course reachable from several
 groups; what is wanted is a partition to *aim* at, not a decomposition to solve independently.
 
-The clusters are one of the five ruin selectors, and they are what the deep phase escalates on.
+The clusters are one of the ruin selectors in both searches, and what the portfolio's deep phase escalates on.
 
-### Escalation, not just a kick
+### Escalation, not just a kick (portfolio)
 
 When the incumbent stops moving, the search does not immediately perturb. It runs a **deep phase**:
 twenty-four large-neighbourhood attempts on the worst cluster and the gappiest buckets, under strict
@@ -201,7 +228,7 @@ descent, with the permutation width **widened by four** each time it is entered.
 back empty does it perturb — or, if another worker is meaningfully ahead, adopt that worker's
 schedule and continue from there.
 
-### What the hour is actually for
+### What the portfolio does with an hour
 
 The paragraph above was the design's answer to "what does a long budget buy", and measuring it said
 **nothing**: at n = 12 800 the incumbent stopped at 37 s and sixteen million further moves over the
@@ -225,14 +252,15 @@ default with their numbers in the comments: a dedicated iterated-local-search lo
 cluster-wise recombination between pool members (`--recombine`), and a longer late-acceptance history
 (`--lahc 5000`, which does not converge at all). The study says why in each case.
 
-### Acceptance
+### Acceptance (portfolio)
 
-Late acceptance hill climbing by default (`lahcLength: 100` — the dominant parameter, and its optimum
-is small and does not grow with the instance, which §5.5 of the TypeScript document measured and this
+Late acceptance hill climbing under `--engine lahc` (`lahcLength: 100` — the dominant parameter, and its optimum
+is small and does not grow with the instance, which
+[`SOLVER-OPTIMISATION.md`](../timetable-ui/SOLVER-OPTIMISATION.md) §3.4 measured in TypeScript and this
 implementation confirms). Simulated annealing with reheating and diversified late acceptance are both
 implemented and selectable with `--engine`; `--engine mixed` gives half the workers SA and half LAHC,
 which fails differently on different instances and costs nothing when the cores would otherwise idle.
-Every measurement in [`STUDY.md`](STUDY.md) is on the default.
+Every measurement in [`STUDY.md`](STUDY.md) §§2–9 is on `lahc`.
 
 One hard violation is priced at `max(1e6, surrogate · 0.02)` — finite on purpose, so the search can
 walk through a worse state to repair a stuck one, and scale-free on purpose, because `f` grows with
@@ -242,14 +270,14 @@ violations, then comfort. The first key matters more than it looks — see the n
 
 The one thing late acceptance cannot do is recover once its history has collapsed onto the incumbent,
 and lengthening the history does not help (`--lahc 5000` measures at soft 3 381 against 32, because a
-bar filled at construction scale and five thousand slots deep never converges). What recovers the
-search is not tolerance but attempts, which is what the restart mechanisms above are.
+bar filled at construction scale and five thousand slots deep never converges). What recovers
+*this* search is not tolerance but attempts, which is what the restart mechanisms above are. GC-ALNS does
+without both, because its tolerance is scheduled on the budget.
 
 ### A tenth term the objective does not have
 
-Nothing in `f(σ)` counts a class that is not scheduled at all — a hole
-[`TIMETABLE-GENERATION.md`](../timetable-ui/TIMETABLE-GENERATION.md) §13 names. It never bit the
-TypeScript solver because its moves always place. A ruin-and-recreate that could not put a class back
+Nothing in `f(σ)` counts a class that is not scheduled at all — a hole in
+the article's objective that both searches here, and the browser's, close the same way. A ruin-and-recreate that could not put a class back
 would look like an improvement, so the acceptance cost here carries `unplaced × hardWeight × 8`, and
 the recreate restores a class to where it was rather than leaving it out.
 
@@ -297,7 +325,9 @@ obstacle, and is never written back.
 
 Then: choose a scope, choose a policy, choose a budget in minutes, and press **Згенерувати розклад**.
 The nine Π terms fall in a table while it runs. **Зупинити й показати результат** ends the search at
-its next check and keeps the best schedule found — it is a stop, not a cancel. **Зберегти в базу**
+its next check and keeps the best schedule found — it is a stop, not a cancel. GC-ALNS spreads its cooling
+over the whole budget, so asking for twenty minutes gives a better timetable than asking for an hour and
+stopping at twenty; it is still, almost always, ahead of what the portfolio has at that moment (`STUDY.md` §10.5). **Зберегти в базу**
 writes it.
 
 Every run leaves `<stamp>-<scope>-<policy>.csv`, `.jsonl` and `-summary.json` in the journal
@@ -361,20 +391,27 @@ node bench/generate.mjs --out bench/instances-tight --sizes "3200 6400" --seeds 
      --opts '{"roomSlack":1.0,"lecturerConstraintShare":0.6,"groupConstraintShare":0.45}'
 ```
 
+`bench/from-tt.mjs` converts the dissertation's LNU-shaped faculties, which discriminate where the archive no
+longer does (`STUDY.md` §10.1).
+
 The tight set matters more than the large one. The archived instances are generated at
 `roomSlack: 1.15`, a comfortable faculty, and this solver reaches zero on most of them inside thirty
 seconds — a benchmark every entrant passes measures nothing. At `roomSlack: 1.0` the room dimension
 actually binds.
 
 `bench/budget-ladder.sh` runs one instance at 60 s, 300 s, 900 s and 3 600 s with the trajectory
-logged, which is the experiment this project exists to run.
+logged (`ENGINE=lahc` for the portfolio), which is the experiment this project exists to run.
 
-Ablation is `--no-chain`, `--no-lns`, `--no-kopt`, `--no-repack`, `--no-cluster`, one at a time,
+The engine is `--engine gc-alns` (the default) or one of the portfolio's four. A flag that belongs to the other
+search is refused, because accepted and ignored it would measure as "this mechanism is worth nothing".
+GC-ALNS is ablated with `--no-gc-pricing`, `--no-gc-shift`, `--no-gc-closure`, `--gc-two-day 0`; the portfolio with
+`--no-chain`, `--no-lns`, `--no-kopt`, `--no-repack`, `--no-cluster`, one at a time,
 against the same instances and seeds — `bench/ablate.sh`.
 
 Two further scripts exist because of what §6a of `STUDY.md` found. `bench/variance.sh` runs one
 configuration on one instance under six PRNG seeds, which is how the factor-of-2.6 spread was
-measured and is the reason no comparison here is drawn from a single run. `bench/arms.sh` runs the
+measured and is the reason no comparison of two mechanisms here is drawn from a single run. (The table of
+budgets above is one run per cell, and says so.) `bench/arms.sh` runs the
 escape mechanisms against one another, paired on the seed.
 
 Four documents, and they do not overlap:
@@ -382,8 +419,8 @@ Four documents, and they do not overlap:
 | | |
 |---|---|
 | [`README.md`](README.md) | this file — the design, in prose |
-| [`ALGORITHM.md`](ALGORITHM.md) | the model, the objective and every neighbourhood stated formally, with pseudocode, complexity, and a parameter table saying how each default was chosen |
-| [`STUDY.md`](STUDY.md) | what was measured, how, and what came out — including the six mechanisms that were built and rejected |
+| [`ALGORITHM.md`](ALGORITHM.md) | the model, the objective and every neighbourhood stated formally, with pseudocode, complexity, and parameter tables saying how each default was chosen — for both searches |
+| [`STUDY.md`](STUDY.md) | what was measured, how, and what came out — including the six mechanisms that were built and rejected, and why GC-ALNS is the default |
 | [`WRITING.md`](WRITING.md) | for turning the above into an article: which claim rests on which experiment, what may not be claimed, and how to regenerate every number and figure |
 
 ---
@@ -394,6 +431,8 @@ Four documents, and they do not overlap:
   coupling between the k classes it is permuting; the pairwise refinement that follows recovers most
   of it but not all. A true exact k-opt is a DP over subsets and is affordable at k ≤ 16; it is not
   implemented.
+- **A long budget has to be asked for in advance.** The cooling is laid out over the budget, so a run cannot be
+  extended, and one that is stopped early has spent its time at temperatures it never came down from.
 - **Rooms are a first-class search dimension.** The literature (Lach & Lübbecke; Cambazard et al.)
   says they need not be — given fixed times, room assignment is a bipartite matching and can be
   solved exactly — and that treating them as a search dimension triples the neighbourhood. Doing it
@@ -422,7 +461,8 @@ Four documents, and they do not overlap:
 | `src/core/instance_io.cpp` | reading a `SolverProblem` (from the archive or from the service), writing placements |
 | `src/core/json.cpp` | a dependency-free JSON reader and writer; gunzips a `.gz` archive through `popen` |
 | `src/core/state.cpp` | the occupancy index, the nine Π terms, and the dirty-bucket delta evaluation |
-| `src/core/search.cpp` | construction, acceptance, the seven neighbourhoods, the escape, the portfolio |
+| `src/core/gc_alns.cpp` | **GC-ALNS**, the default search: one class, one worker's whole run |
+| `src/core/search.cpp` | `solve()` — the workers and the choice of the best — and the portfolio: construction, acceptance, the seven neighbourhoods, the escape, the cooperation |
 | `src/core/hungarian.hpp` | the linear assignment behind the permutation operator |
 | `src/core/rng.hpp` | xoshiro256++, one per worker, seeded by stride |
 | `src/cli/main.cpp` | `timetable-solve` |

@@ -1,5 +1,8 @@
 # Stagnation, and the hard repair
 
+> **A design for the portfolio search.** GC-ALNS, the default since December 2026, has no stagnation to escape:
+> its acceptance follows the budget and freezes only when the budget ends (`ALGORITHM.md` §8.2).
+
 What to do when the search holds a timetable it cannot improve. This file designs the mechanism
 that idea E2 of [`OPTIMIZATION-IDEAS.md`](OPTIMIZATION-IDEAS.md) points at: a **hard repair
 procedure** that fires when the ordinary machinery — the walk, the deep phase, the kick — has
@@ -24,7 +27,7 @@ defence, flags default-off, the anytime property, and nothing new in the bandit 
 4. [The subsolvers](#4-the-subsolvers)
 5. [The irreducibility ledger](#5-the-irreducibility-ledger)
 6. [Switching to a better timetable option](#6-switching)
-7. [The feasibility surge (tight instances)](#7-feasibility-surge)
+7. [The feasibility surge (tight instances)](#7-the-feasibility-surge)
 8. [The revised escape ladder](#8-the-revised-ladder)
 9. [New options and flags](#9-options-and-flags)
 10. [Correctness obligations](#10-correctness-obligations)

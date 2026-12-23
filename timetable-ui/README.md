@@ -253,7 +253,9 @@ src/app/
 ├── faculty-timetable-list.ts/.html   # faculty tab: auto-generates schedulable blocks from
 │                                     #   workload hours and assigns day/start-time/room —
 │                                     #   "Формування розкладу" (see below)
-├── timetable-solver.ts               # the UCTP solver itself — pure, no Angular/GraphQL/I-O
+├── timetable-solver.ts               # the UCTP solver: problem in, assignments out — pure, no
+│                                     #   Angular/GraphQL/I-O
+├── timetable-gc-alns.ts              # the search it runs — knows nothing about the LNU model
 ├── timetable-solver.worker.ts        # runs it off the main thread and reports progress; several
 │                                     #   instances run at once, best answer wins (§8a there)
 ├── global-properties-page.ts/.html   # "/global-properties" — edit the global_properties settings (lazy)
@@ -1404,7 +1406,8 @@ node bestknown.mjs                  # refresh the best-known table
 node fleet-sim.mjs                  # check the worker portfolio's completion arithmetic
 ```
 
-50 instances (25 → 12,800 classes) are committed with the 375 measurements taken during the study.
+50 instances (25 → 12,800 classes) are committed with the 375 measurements taken during the study, and
+both retired searches as runnable files.
 `scripts/timetable-bench/README.md` explains the methodology and the flags;
 [SOLVER-OPTIMISATION.md](./SOLVER-OPTIMISATION.md) records what the study concluded — including the
 seven mechanisms that were built, measured and rejected.
@@ -1844,29 +1847,30 @@ The same tab opens with a generation panel offering the same two modes the workl
 **лише невизначені заняття** (place only the blocks with no `TimetableEntry` yet) and
 **перевизначити весь розклад** — plus a search budget (10 s … 2 min). Pressing «Згенерувати розклад»
 opens a modal that reports the search live: the phase, the objective function `f(σ)` decomposed per
-constraint, how many blocks are placed, and the iteration count with moves-since-improvement. (It
-used to report an adaptive intensity and a temperature as well; both belonged to the annealing search
-that measurement retired, so rather than show frozen numbers they were removed.) Nothing is written
-until «Застосувати», which then shows exactly what would change.
+constraint, how many blocks are placed, and the iteration count with candidates-since-improvement.
+Nothing is written until «Застосувати», which then shows exactly what would change.
 
 The solver is a University Course Timetabling heuristic using the objective function of
 *"Adaptive Memetic Algorithm for University Course Timetabling"* —
 `f(σ) = Σ βᵢ·Πᵢ(σ)^αᵢ` with `β = (150, 100, 50, 90, 120, 50, 5, 20, 30)` over lecturer/group/room
 conflicts, group/lecturer travel between buildings, abstract rooms holding more students than they
 seat, lecturer/group windows and days that mix online with in-room classes — reached by a
-most-constrained-first greedy construction followed by a **move-level stochastic local search**:
-one move at a time from a composite neighbourhood, evaluated incrementally, accepted by late
-acceptance, with an ejection chain that switches itself off once the search stops improving. The
-article's two-phase annealing search was measured and retired — its repair phase reached a local
-optimum in its first iteration and never moved again. Several searches run **concurrently** on
-different seeds and the best schedule wins, which is worth about 20% at no cost in wall clock.
+most-constrained-first greedy construction followed by **GC-ALNS**, an adaptive large neighbourhood
+search: each step lifts up to a few dozen classes — often one person's days with a window in them and
+the days of everyone they meet there — re-inserts them greedily, and is accepted by an annealing
+schedule spread over the search budget. Two earlier searches, the article's own and a late-acceptance
+walk over single moves, were measured and retired; the second stood at 38–377 windows after thirty
+seconds on faculties where this one leaves 2–33. Several searches run **concurrently** on different
+seeds and the best schedule wins.
 **[TIMETABLE-GENERATION.md](./TIMETABLE-GENERATION.md) documents it in full**: the formulation,
 every deviation from the paper, the constraint semantics, complexity bounds, and what is and isn't
 guaranteed. [SOLVER-OPTIMISATION.md](./SOLVER-OPTIMISATION.md) records the study that produced the
-current search, including the negative results, and `scripts/timetable-bench/` is the harness it was
-measured with — instances built around a hidden feasible schedule, an independent scorer, the raw
-measurements, and `experiment.mjs`, which reruns the whole study on your own hardware. Measured
-there: **12,800 class sessions scheduled with zero hard violations in two minutes** on two cores.
+previous search, including the negative results, and what replaced it, and `scripts/timetable-bench/`
+is the harness both were measured with — instances built around a hidden feasible schedule, an
+independent scorer, the raw measurements, and `experiment.mjs`, which reruns the whole study on your
+own hardware. Measured
+there: **12,800 class sessions scheduled with no violation and fewer than twenty windows in thirty
+seconds**, on one core.
 
 Four things about it are specific to scheduling *one faculty inside a shared university*:
 

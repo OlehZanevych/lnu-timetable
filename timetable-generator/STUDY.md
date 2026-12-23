@@ -1,5 +1,10 @@
 # The study
 
+> **§§2–9 measure the portfolio search**, which was the default until December 2026 and is now `--engine lahc`;
+> a command there that names no engine needs that flag today, and refuses rather than misleads if it also names
+> a mechanism of the portfolio. "The browser solver" there is the late-acceptance one that shipped at the time,
+> now `timetable-bench/results/solver-late-acceptance.ts`; `bench/master.sh` pins both. **§10 measures GC-ALNS**, the default since.
+
 What was measured, how, and what came out. This is the companion to
 [`README.md`](./README.md), which says how the solver works; this says why anyone should believe the
 numbers in it.
@@ -267,7 +272,7 @@ TypeScript source unchanged.
 
 30 s, n ∈ {400 … 12 800} × 3 seeds.
 
-**Why this and not §8's table.** `TIMETABLE-GENERATION.md` §8 reports the browser solver on a
+**Why this and not a table that existed.** `SOLVER-OPTIMISATION.md` §1 reports that solver on a
 two-core sandbox at some point in the past. Those figures are honest and were measured the same way,
 but a claim of the form "n× better" is only worth making when both sides were timed by the same
 clock. This experiment is that.
@@ -299,8 +304,8 @@ the delta evaluation, not the language.
 
 ## 6. Experiment 4 — what an hour buys
 
-**Question.** This is the experiment the whole project exists for. The browser solver **converges**:
-§8 records n = 12 800 at soft 913 after two minutes, 438 after five, and 438 again after nine, with
+**Question.** This is the experiment the whole project exists for. The browser solver of the time
+**converged**: `SOLVER-OPTIMISATION.md` §5 records n = 12 800 at soft 913 after two minutes, 438 after five, and 438 again after nine, with
 22.8 million moves in between buying nothing. Does this one keep going?
 
 **Method.** One instance, one seed, four budgets — 60 s, 300 s, 900 s, 3 600 s — with the full
@@ -545,13 +550,19 @@ build/timetable-solve --instance <archive> --time 3600000 --threads 8 \
 #   that has just restarted is carrying a fresh construction and reports it.
 
 # the mechanisms that were measured and rejected, for re-measuring
-build/timetable-solve --instance <archive> --time 600000 --no-restart        # perturb the working state
-build/timetable-solve --instance <archive> --time 600000 --no-restart-fresh  # never reconstruct
-build/timetable-solve --instance <archive> --time 600000 --recombine         # cluster-wise crossover
-build/timetable-solve --instance <archive> --time 600000 --ils               # the ILS loop
-build/timetable-solve --instance <archive> --time 600000 --lahc 5000         # a longer acceptance bar
+build/timetable-solve --instance <archive> --time 600000 --engine lahc --no-restart        # perturb the working state
+build/timetable-solve --instance <archive> --time 600000 --engine lahc --no-restart-fresh  # never reconstruct
+build/timetable-solve --instance <archive> --time 600000 --engine lahc --recombine         # cluster-wise crossover
+build/timetable-solve --instance <archive> --time 600000 --engine lahc --ils               # the ILS loop
+build/timetable-solve --instance <archive> --time 600000 --engine lahc --lahc 5000         # a longer acceptance bar
 
-# the shipped TypeScript solver, same instance, same clock
+# GC-ALNS (section 10): the default engine, its ablation, the portfolio beside it
+node bench/from-tt.mjs --out bench/instances-lnu path/to/Thesis/code/data/gc/{dev,test}/*.tt
+build/timetable-solve --instance bench/instances-lnu/fpmi-11.json.gz --time 30000 --threads 2
+build/timetable-solve --instance bench/instances-lnu/fpmi-11.json.gz --time 30000 --threads 2 --gc-two-day 0
+build/timetable-solve --instance bench/instances-lnu/fpmi-11.json.gz --time 30000 --threads 2 --engine lahc
+
+# the browser solver, same instance, same clock; --solver names a retired one
 node bench/run-ts.mjs --instance <archive> --time 30000 --workers 2 --out ts.jsonl
 
 # more instances, at sizes and densities the archive does not carry
@@ -609,3 +620,159 @@ bytes, same 30 s, **one worker each**, both scored by the independent validator)
 orders of magnitude larger than the throughput ratio, which is the argument that the advantage comes
 from the mechanisms rather than from the move rate — but no experiment here separates the compressed
 tick axis from the change of runtime, and the claim should not be made as though one did.
+
+---
+
+## 10. Experiment 6 — GC-ALNS, and the change of default
+
+December 2026. The dissertation developed a second method, GC-ALNS (`ALGORITHM.md` §8). This section is the
+measurement that put it here and made it the default. Two-core sandbox, two workers unless said otherwise,
+every row scored by `validate.mjs`; raw rows in `bench/study-data/gc-alns/`.
+
+### 10.1 A second family of instances
+
+The archive has a blind spot: its instances are filled slot by slot, so people have short, loose days. The
+dissertation's generator builds a faculty from this university's own proportions — bells, buildings, streams,
+subgroups, elective groups, part-time loads — around a planted feasible schedule. `bench/from-tt.mjs` converts
+them:
+
+```bash
+node bench/from-tt.mjs --out bench/instances-lnu path/to/Thesis/code/data/gc/{dev,test}/*.tt
+```
+
+A `.tt` file gives every class its own list of admissible slots, a `SolverProblem` has rules per person, so
+each class with a restricted list gets one synthetic lecturer of its own who is `UNAVAILABLE` everywhere else.
+That person has one class, so no Π term changes. The script re-derives every domain and re-scores the planted
+schedule, and refuses an instance where either differs. (The first version numbered shared places wrongly. It
+printed seven of nineteen planted schedules as infeasible and carried on; what caught it was a travel
+violation neither search could remove. Hence "refuses". Everything below was measured after the fix, except
+the archive's table, which it does not concern.)
+
+Five instances with seed 3 served for tuning; the eleven below, seed 11, were not looked at before.
+
+### 10.2 One parameter re-tuned
+
+$\tau_0$ and the final temperature, twelve combinations, five development instances, three seeds, one worker,
+20 s. $f$ relative to `--engine lahc` on the same instance and seed, geometric mean over the fifteen pairs (of
+$f + 5$, here and below, so that a zero counts):
+
+| $\tau_0$ | $T_{\text{end}}/\tilde f_0 = 10^{-8}$ | $10^{-7}$ | $4\cdot10^{-7}$ |
+|---|---|---|---|
+| $3\cdot10^{-4}$ | 0.31 | 0.29 | 0.29 |
+| $10^{-3}$ | 0.30 | 0.31 | 0.29 |
+| $3\cdot10^{-3}$ | 0.29 | 0.31 | 0.28 |
+| $10^{-2}$ | 0.34 | 0.34 | 0.33 |
+
+Flat, apart from the hottest row. The default is $3\cdot10^{-3}$ with the dissertation's cooling ratio
+$3\cdot10^{-5}$, which is the middle of the flat region and restores the starting temperature its kernel has.
+
+### 10.3 Head to head
+
+**LNU-shaped instances**, 30 s, three seeds, median soft and mean $f$. `mixed` was the application's default
+and `lahc` the command line's:
+
+| instance | classes | `lahc` | `mixed` | GC-ALNS | $f$: `lahc` | `mixed` | GC-ALNS |
+|---|---|---|---|---|---|---|---|
+| ХФ | 335 | 6 | 6 | 6 | **260** | 340 | 340 |
+| ЮФ | 457 | 8 | 7 | **5** | 880 | 533 | **307** |
+| БФ | 549 | 13 | 17 | **11** | 727 | 1 227 | **560** |
+| ФКМ | 605 | 6 | 5 | **2** | 313 | 240 | **60** |
+| ЕКФ | 731 | 27 | **18** | 26 | 4 462 | 3 513 | **3 088** |
+| ФЕКТ | 869 | 34 | 32 | **21** | 10 300 | 8 055 | **4 040** |
+| ФлФ | 1 089 | 50 | 38 | **31** | 23 918 | 14 173 | **6 960** |
+| ФПМІ | 1 168 | 54 | 56 | **29** | 18 608 | 17 672 | **7 055** |
+| four faculties | 3 317 | 147 | 153 | **101** | 172 230 | 249 995 | **76 142** |
+| six faculties | 4 029 | 158 | 162 | **95** | 156 302 | 175 188 | **48 190** |
+| the university | 10 325 | 578 | 566 | **251** | 2 142 507 | 2 086 270 | **453 938** |
+
+Paired by instance and seed on $f$: 28 wins, 3 losses, 2 ties against `lahc` and 27/2/4 against `mixed`;
+geometric mean of the ratio 0.43 and 0.44. The advantage grows with the instance, from nothing at 335 classes
+to a factor of 4.7 at the size of the university. Every run of every arm was feasible and complete.
+
+**The archive**, 30 s, one run on each of three instances per size, soft:
+
+| n | `lahc` | GC-ALNS |
+|---|---|---|
+| 400, 1 600 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 3 200 | 1 / 0 / 0 | 0 / 0 / 0 |
+| 6 400 | 11 / 11 / 5 | **0 / 3 / 0** |
+| 12 800 | 40 / 26 / 26 | **4 / 4 / 2** |
+
+Two or four windows in thirty seconds at n = 12 800, where the portfolio's best hour left eight (§6a).
+
+Experiment 0 (§2) was repeated on three of its maximally tightened instances: hard 0, no cap broken, soft 1 / 0 / 0
+(`capped.jsonl`).
+
+Pricing mixed days in the scan (`--no-gc-mixed` to compare) is the one thing these runs also tested inside the
+method. It is worth 6 % of $f$ on the first set, 14 wins to 12, which is not resolved, and 13 % on the second,
+4 wins to 0. It is on because the direction agrees and the browser's search has always done it.
+
+### 10.4 Which part of it matters
+
+30 s, **one** worker, three seeds, six instances (ЕКФ, ФлФ, ФПМІ, ХФ, four faculties, `n12800-s1`); 18 paired
+runs per row. $f$ relative to the full method, geometric mean:
+
+| variant | $f$ | full method better / worse / equal |
+|---|---|---|
+| without gap pricing | 0.96 | 8 / 7 / 3 |
+| without the block shift | 1.01 | 7 / 6 / 5 |
+| without the one-day closure | 0.86 | 6 / 8 / 4 |
+| without the **two-day closure** | **1.29** | 9 / 5 / 4 |
+| without all four | **1.39** | 12 / 3 / 3 |
+| `--engine lahc` | **4.03** | 18 / 0 / 0 |
+
+**Most of the gain is the frame.** On one worker the portfolio's `f` is four times that of GC-ALNS, on every one
+of the eighteen pairs; with all four gap-directed components removed it is 1.4 times. On a logarithmic scale
+that is about three quarters for large neighbourhoods accepted by a temperature that follows the budget, and
+one quarter for aiming them at gaps.
+
+By §9's own rule, single rows at this sample size separate only large effects, and three of the four
+components are unresolved here; the row for the one-day closure even points the other way, plausibly because
+the two-day form usually contains it. This is not a weakness of the port. The dissertation's own ablation, on
+ten instances at two minutes, reads the same: 1.31 without the two-day closure, 1.03–1.07 and not significant
+for each of the others, about 1.5 without all four. The three stay on because together they are part of that
+last figure and no measurement says they cost anything.
+
+### 10.5 What time buys now
+
+One run per cell, two workers, soft:
+
+| instance | search | 60 s | 300 s | 900 s |
+|---|---|---|---|---|
+| `n12800-s1`, archive | portfolio | 29 | 7 | 3 |
+| | GC-ALNS | **3** | **0**, in 272 s | **0**, in 860 s |
+| the university, 10 325 classes | portfolio | 436 | 363 | 344 |
+| | GC-ALNS | **216** | **181** | **173** |
+
+In `f`, the university goes 345 825 → 214 565 → 183 220 against the portfolio's 1 361 750 → 1 019 880 → 930 320.
+On the archive's largest instance GC-ALNS reaches $f = 0$, which is the optimum, in 272 seconds. It did so at 860 of
+900 seconds in the longer run, and that is the cooling at work rather than bad luck: a run told it has fifteen
+minutes stays warm for longer. An hour was not measured.
+
+**Stopping early.** Three instances, two seeds, a 60 s budget, the incumbent read off the trajectory
+(`early-stop.jsonl`); `f` of seed 1:
+
+| instance | search | at 6 s | 15 s | 30 s | 60 s | asked for 30 s, mean of §10.3 |
+|---|---|---|---|---|---|---|
+| ФПМІ | portfolio | 31 720 | 24 125 | 17 675 | 16 670 | 18 608 |
+| | GC-ALNS | 35 060 | 12 100 | 8 980 | 7 460 | 7 055 |
+| four faculties | portfolio | 1 478 560 | 241 565 | 186 500 | 170 600 | 172 230 |
+| | GC-ALNS | 732 725 | 207 360 | 67 700 | 61 045 | 76 142 |
+| the university | portfolio | 81 162 600 | 17 782 800 | 3 913 920 | 1 816 060 | 2 142 507 |
+| | GC-ALNS | 16 602 600 | 4 059 410 | 695 620 | 430 420 | 453 938 |
+
+At the same moment GC-ALNS was ahead at 35 of the 36 checkpoints from 5 % of the budget on, the exception being the
+first number of its first row. By half of its budget it was past where the portfolio ended, in all six runs; by a
+quarter, only on the single faculty. What stopping costs is the last column against the 30 s one: on the
+university half of a minute is worth 1.5 times the `f` of a run asked for thirty seconds, on the smaller two the
+difference is inside the spread. So «Зупинити й показати результат» loses quality against a shorter run asked
+for in advance, most of all on a large problem, and almost never against what was here before.
+
+### 10.6 What it overturns
+
+- **`FINDINGS.md` §3's "not the search".** The residual the portfolio converges to is a local optimum of the
+  moves the portfolio has. It is not one of the objective: another neighbourhood walks out of it in seconds.
+- **§6a's cure.** Kicks and restarts were the remedy for a frozen acceptance bar. A bar that follows the budget
+  does not freeze before the budget ends, and none of the three escape levels is needed.
+- **"A targeted operator takes draws from the ones that pay"** (`ALGORITHM.md` §7) holds for the portfolio it was
+  measured in. Here half of all ruins are targeted and the search is better for it.

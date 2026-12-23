@@ -9,9 +9,8 @@
  *
  *   node run.mjs --variant variants/baseline.ts --n 400 --seed 1 --time 30000
  */
-import { readFileSync, appendFileSync, mkdirSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
-import { stripTypeScriptTypes } from 'node:module';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { loadSolver } from './load-solver.mjs';
 import { emit } from './emit.mjs';
 import { validate } from './validate.mjs';
 
@@ -23,15 +22,7 @@ for (let i = 2; i < process.argv.length; i++) {
   argv[a.slice(2)] = nx && !nx.startsWith('--') ? (i++, nx) : true;
 }
 
-const cache = new Map();
-export async function loadSolver(path) {
-  if (cache.has(path)) return cache.get(path);
-  const src = readFileSync(path, 'utf8');
-  const js = stripTypeScriptTypes(src, { mode: 'strip', sourceUrl: pathToFileURL(path).href });
-  const mod = await import(`data:text/javascript;base64,${Buffer.from(js, 'utf8').toString('base64')}`);
-  cache.set(path, mod);
-  return mod;
-}
+export { loadSolver };
 
 /** The instance is stored with Maps flattened to arrays; the solver wants real Maps. */
 export function hydrate(problem) {

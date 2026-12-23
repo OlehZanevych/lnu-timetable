@@ -1,5 +1,9 @@
 # The algorithm
 
+> **Two searches share this model.** Since December 2026 the default is **GC-ALNS**, stated in §8. §§3, 5 and 7
+> describe the nine-neighbourhood portfolio that was the default before it and is still selectable with
+> `--engine lahc | sa | dlas | mixed`; §§1, 2 and 6 hold for both.
+
 A formal description of the search, written to be liftable into a manuscript. Where
 [`README.md`](README.md) explains the design in prose and [`STUDY.md`](STUDY.md) reports what was
 measured, this file states the model, the objective, the data structures, every neighbourhood, and
@@ -27,6 +31,7 @@ so the document can be re-verified when the code changes.
 5. [Parameters](#5-parameters)
 6. [Invariants](#6-invariants)
 7. [What is deliberately absent](#7-what-is-deliberately-absent)
+8. [GC-ALNS](#8-gc-alns) — the default search; §3 is the portfolio it replaced
 
 ---
 
@@ -846,7 +851,7 @@ Median soft cost, mechanism **off → on**, at 30 s over five seeds unless state
 | dedicated ILS loop | `--ils` | — | — | $37 \to 70$ | when it takes over at 5 s |
 | longer acceptance history | `--lahc 5000` | — | — | $32 \to 3\,381$ | $\ell = 50\,000$ never reaches feasibility |
 
-**The unifying finding, and the most transferable claim in this work:** adding a cheap, well-targeted
+**The unifying finding for this portfolio** (`STUDY.md` §10.6 says where it stops holding): adding a cheap, well-targeted
 operator to a portfolio that already contains large neighbourhoods makes it *worse*, because the
 draws it takes come out of whatever was producing the improvement. Three of the seven rows above —
 `dayfix`, `winfix`, `recombine` — are instances of it, and each was individually surprising: all
@@ -860,3 +865,164 @@ and the answer strictly worse, because assigning *inside* the occupied set canno
 of occupied (day, slot, room) — so no two members can come to clash in a way the relaxed cost matrix,
 built with all $k$ lifted out and therefore blind to what the $k$ do to each other, failed to price.
 The exactness was buying **safety**, not coverage.
+
+---
+
+## 8. GC-ALNS
+
+The default search since December 2026 (`--engine gc-alns`, `src/core/gc_alns.cpp`); §3 describes the
+portfolio it replaced, which remains available under its four acceptance rules. The model of §1, the
+representation of §2, the incumbent order (14) and the invariants of §6 are common to both. The method
+was designed and tuned in the dissertation's own kernel; this is its port, and §8.8 lists what differs.
+
+*GC* stands for *gap-closing*. The frame is a textbook adaptive large neighbourhood search under simulated
+annealing; four components of it — gap pricing, block shift, one-day and two-day closure — are aimed at one
+defect, the window. `STUDY.md` §10.4 separates the two: the frame alone accounts for about three
+quarters of the gain over the portfolio, the four components together for the rest, and of the four only the two-day closure
+shows an effect by itself.
+
+### 8.1 Structure
+
+```
+gcAlns(budget B):
+    σ ← construct()                        # §3.2, with the scan of §8.3
+    λ ← max(10⁶, 0.02·f̃(σ));  T₀ ← τ₀·f̃(σ);  ω_o ← 1 for o ∈ {ruin, repack, kopt, shift}
+    until B is spent, or f(σ) = 0 with every placeable class placed:
+        every 64 draws:  T ← T₀ · ρ^p,   p the share of B already spent
+        o ← draw ∝ ω;  σ' ← o(σ);  n_o ← n_o + 1
+        if o proposed nothing, or σ' breaks a filter:  undo; continue
+        accept σ' with probability min(1, exp(−(F(σ') − F(σ)) / T));  otherwise undo
+        update the incumbent by (14);  credit o
+        every 4 000 applied candidates:  update ω (§8.6)
+        every 50 000 applied candidates: rebuild the defect lists
+```
+
+with the cost $F(\sigma) = \tilde f(\sigma) + \lambda\,(H(\sigma) + 8\,\mathrm{unp}(\sigma))$, which is (17).
+Undo is exact: every placement a candidate changes is journalled first.
+
+There is no deep phase, no kick, no restart, no elite pool and no exchange between workers. Each of those
+restores mobility to a search whose acceptance bar has collapsed; here the bar is a function of the
+remaining budget and collapses when the budget ends.
+
+### 8.2 Acceptance on the budget
+
+$T(p) = T_0\,\rho^{\,p}$ with $T_0 = \tau_0\,\tilde f(\sigma_0)$, $\tau_0 = 3\cdot10^{-3}$, $\rho = 3\cdot10^{-5}$.
+Because $p$ is a share of the *budget* and not a count of candidates, one setting serves ten seconds and an
+hour, 400 classes and 10 000, and any machine: every run ends at the same relative temperature.
+
+This is the opposite of the anytime property §3.9 claims for the portfolio, and it has a price: a run
+stopped at $p < 1$ returns its incumbent from a search that is still warm. `STUDY.md` §10.5 measures that
+price. The operational rule is to ask for the time one is prepared to wait.
+
+### 8.3 Gap pricing
+
+`scan` ranks a placement $q$ of a lifted class $c$ by
+
+$$s(c,q) = 10^9\,\mathrm{ov}(c,q) + 10^7\,\mathrm{tr}(c,q)
+  + \tfrac12\sum_{e \in P(c)} w_{e}\,\Delta_e(c,q), \tag{21}$$
+
+where $P(c)$ are the lecturers and groups of $c$ that have another class at all, $\mathrm{ov}$ and
+$\mathrm{tr}$ count clashes and unreachable pairs, and $\Delta_e$ is the change in the idle bells of person
+$e$ on that day, summed over the calendar weeks of $q$ — negative when $c$ fills a gap. The weights are
+
+$$w_{\text{lecturer}} = \beta_7\bigl(2\Pi_7 + \tfrac12\bigr), \qquad
+  w_{\text{group}} = \beta_8\bigl(2\Pi_8 + \tfrac12\bigr), \tag{22}$$
+
+both divided by $\beta_7/2$, with $\Pi_7, \Pi_8$ read off the current partial schedule before every insertion.
+They are the exact price of a half window: $\beta(\Pi+\tfrac12)^2 - \beta\Pi^2 = \beta(\Pi + \tfrac14)$. The
+portfolio's constants $5 : 20$ are the special case $\Pi_7 = \Pi_8 = 0$. At $\Pi_7 = 26$, $\Pi_8 = 12$ — the
+incumbent `FINDINGS.md` §3.2 does its arithmetic at — the two rules rank a lecturer's gap against a group's
+as $1 : 4$ and $1 : 1.9$.
+
+A mixed online/in-room day is priced the same way, $\beta_9(2\Pi_9 + \tfrac12)$ per calendar week in which $c$
+would be the class that mixes it — a term the scan cannot see is one the search only ever scores and never
+steers by. The bucket caches which kinds of class each week holds, so this too reads off a few bits.
+
+The scan examines every admissible slot and every admissible room (or 96 random ones above 256) and does
+**not** stop at the first placement of cost zero, because one that fills a gap costs less. Two exact
+shortcuts pay for that: a clash is ruled out by one `AND` against the bucket's cached occupancy, and once a
+clash-free placement is held, a candidate with any clash is abandoned uncounted.
+
+### 8.4 What is lifted
+
+The ruin size is uniform on $[3,\ \max(4, \lfloor 0.55\sqrt n \rceil)]$, $n$ the number of movable classes. The
+seed comes from a defective (person, day) — a clash while $H > 0$, a window or a mixed day otherwise — with
+probability 0.7. Write $M(e,d)$ for the movable classes of person $e$ on day $d$.
+
+| selector | set | probability |
+|---|---|---|
+| two-day closure | below, with $D = \{d, d'\}$ | $\tfrac12$ |
+| one-day closure | below, with $D = \{d\}$ | $\tfrac1{12}$ |
+| gap buckets | $\bigcup M(e,d)$ over the seed's people $e$ with a window on its day | $\tfrac1{12}$ |
+| related | $\bigcup_{e,d} M(e,d)$ over the seed's people and all days | $\tfrac1{12}$ |
+| bucket | one $M(e,d)$ of the seed | $\tfrac1{12}$ |
+| community | a cluster of §3.6 | $\tfrac1{12}$ |
+| uniform | $k$ classes | $\tfrac1{12}$ |
+| rescue | an unplaced class $u$ and $\bigcup_{e \in P(u)} M(e,d)$ for a day $d$ of its domain | 0.05 while $\mathrm{unp} > 0$, before the others |
+
+**The closure.** Take the seed's day $d$, a person $e \in P(\text{seed})$ and, for the two-day form, another day
+$d'$ on which $e$ is taught. The set is
+
+$$\bigcup_{\delta \in D} M(e,\delta)\ \cup\ \bigcup_{\delta \in D}\ \bigcup_{c \in \mathcal{B}(e,\delta)}\
+  \bigcup_{e' \in P(c)} M(e',\delta), \tag{23}$$
+
+the first part always, the second sampled to the ruin size. A gap of $e$ on day $d$ is held open by the
+people $e$ meets, whose own days are packed against classes $e$ has nothing to do with. Lifting $M(e,d)$
+alone leaves each of them pinning the class it shares with $e$; (23) removes the pins. The second day is what
+allows a class to leave $d$.
+
+This is also the likely reason `dayfix` and `winfix` (§3.4.8) failed at the same job: both move the classes of *one*
+(entity, day) and leave everything that holds them in place.
+
+**Recreate.** Classes return in descending $|P(c)|$ — fewest commonly free bells first — ties at random,
+except that a class which entered the candidate unplaced precedes all others. A class with no admissible
+placement left returns to its original one.
+
+### 8.5 The other three operators
+
+**repack** lifts one bucket (at most 16 classes), recreates it, and tries at most 48 pairwise exchanges under
+$F$. **kopt** is §3.4.6 with $k = 12$ over gap buckets (0.65) or a community (0.35), followed by the same
+bounded refinement.
+
+**shift.** Choose a person $e$ with an idle bell $t$ on day $d$ in week $w$, and a side. The block is the maximal
+run of $e$'s classes on that side of $t$, consecutive up to breaks of 40 minutes, cut at the first immovable
+class. Every class of it moves to the neighbouring start of its *own* domain on that day, towards $t$, keeping
+its room if the room's rules allow. Every movable class outside the block that now overlaps it — in a
+lecturer, a group or a room — is lifted and recreated. A single class moved into a gap leaves a gap behind it;
+a block does not.
+
+### 8.6 Operator weights
+
+After every 4 000 applied candidates, $\omega_o \leftarrow \mathrm{clip}\bigl(0.95\,\omega_o + 0.05\,(1 + 300\,
+C_o / n_o),\ 0.05,\ 40\bigr)$, where $C_o$ sums 4 for a new incumbent, 1.5 for an improvement and 0.3 for an
+acceptance, and $n_o$ counts **draws**, those that proposed nothing included. Dividing by work instead, the
+rule of §3.5, would charge the closures for being the dearest candidates, and they are the ones that matter.
+
+### 8.7 Several workers
+
+Workers run independently from different seeds and the best result is returned. In the dissertation's kernel
+two independent workers ended at 0.88 of one worker's $f$ and two that adopted each other's incumbents at
+0.94: exchange makes them agree, and what best-of-$k$ is paid from is that they do not. The first worker to
+reach $\mathrm{unp} = 0$, $f = 0$ stops all of them.
+
+### 8.8 Differences from the dissertation's kernel
+
+1. $\tau_0$ is ten times larger. $T_0$ is a share of the constructed $\tilde f$, and this construction prices gaps
+   while that one does not, so it starts from an $\tilde f$ ten to forty times lower.
+2. $P(c)$ leaves out people with a single class. They can neither clash nor have a gap, and counting them
+   would distort the insertion order and waste closures.
+3. The cap of rule 4 is counted per calendar week (§1.3), and a class may leave its cap's day by parity.
+4. Mixed days are priced in the scan. The kernel leaves them to the acceptance test.
+5. The scan starts from a random slot, so equal placements are not all resolved towards Monday morning.
+
+### 8.9 Parameters
+
+| symbol | option / flag | default | how chosen |
+|---|---|---|---|
+| $\tau_0$ | `gcT0`, `--gc-t0` | $3\cdot10^{-3}$ | measured here (`STUDY.md` §10.2); flat between $3\cdot10^{-4}$ and $10^{-2}$ |
+| $\rho$ | `gcCooling`, `--gc-cooling` | $3\cdot10^{-5}$ | the dissertation's; re-checked here |
+| — | `gcRuinMin`, `gcRuinScale` | 3, 0.55 | the dissertation's |
+| — | `gcTwoDay`, `--gc-two-day` | 0.5 | the dissertation's |
+| — | `gcRescue` | 0.05 | the dissertation's |
+| — | `gcPricing`, `gcPriceMixed`, `gcShift`, `gcDayClosure` | on | ablated here (`STUDY.md` §10.4) |
+| $\lambda$, $k$, — | `hardWeight`, `koptK`, `hotShare`, `hotRefresh`, `roomSample` | as §5 | shared with the portfolio |

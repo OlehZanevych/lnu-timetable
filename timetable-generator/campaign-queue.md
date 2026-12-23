@@ -1,5 +1,8 @@
 # Campaign queue
 
+> **Closed, and about the portfolio search.** GC-ALNS became the default in December 2026; item 1 of *Where to
+> resume* below is what it does. `FINDINGS.md` §11 has what is open now.
+
 Status of every experiment in `OPTIMIZATION-IDEAS.md` §9, kept current by the loop in
 `EXPERIMENT-PROTOCOL.md` §7. Verdict blocks are appended as they land.
 

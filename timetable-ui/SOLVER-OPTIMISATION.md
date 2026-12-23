@@ -2,6 +2,12 @@
 
 **2026-08-10 22:00 → 2026-08-11 10:45 UTC · 26 measurement cycles · ~440 benchmark runs**
 
+> **Superseded in December 2026.** This study built the late-acceptance search, and that search is no
+> longer the one that ships: GC-ALNS replaced it (§7, and `TIMETABLE-GENERATION.md` §5, §8). The document is
+> kept because its method, its negative results and its account of what a benchmark can hide are still
+> right. "The shipped solver" below means the one of August 2026, which is
+> `scripts/timetable-bench/results/solver-late-acceptance.ts`.
+
 **In one paragraph.** The shipped search was measured to be almost inert — its repair phase reached
 a local optimum in its first iteration and never moved again, so the annealing wrapped around it was
 decorative. It was replaced with a move-level stochastic local search under late acceptance, with
@@ -526,3 +532,29 @@ schedule) has been deleted, along with the nine tuning options that no longer re
 (`repairIterations`, `windowMoves`, `tabuTenure`, `initialTemperature`, `coolingFactor`,
 `intensity`, `minIntensity`, `maxIntensity`, `adaptationStep`). Leaving a knob that silently does
 nothing is worse than not having it.
+
+---
+
+## 7. What replaced it, and what this study could not see
+
+In December 2026 the search was replaced by **GC-ALNS**, a large-neighbourhood search developed for the
+dissertation. On this study's own archive at thirty seconds, same host, one worker: soft 236 / 211 / 250 →
+1 / 0 / 0 at n = 3 200 and 17 055 / 14 085 / 10 808 → 10 / 9 / 4 at n = 12 800. On eight faculties generated
+to the shape of this university, `f(σ)` fell to 1.6 % of what the late-acceptance search reached. The tables
+are in `TIMETABLE-GENERATION.md` §8.
+
+Three conclusions above need reading in that light.
+
+- **"Ruin-and-recreate did not leave the plateau" (§4) was true of the one that was tried.** It emptied
+  eight *randomly chosen* entity-days, after stagnation, as an escape. Used as the whole search instead —
+  a few dozen classes per candidate, half the time one person's defective day together with the days of
+  everyone they meet there, accepted by annealing from the first second to the last — it is what replaced
+  this solver. A negative result about a mechanism is about the role it was given.
+- **"Temperature was measured to be irrelevant" was true of a temperature nothing consulted**, and then of
+  one that did not know when the run would end. Cooling on the spent share of the budget is what the new
+  search's acceptance is.
+- **The benchmark was too kind.** Every instance here is filled slot by slot, so its people have short,
+  loose days and most gaps are one move wide — the one kind a single-move search can close. The same solver
+  that looked 10–60× better than its reference left 377 windows on a faculty the size of ФПМІ. A second
+  family of instances, shaped by a different process, would have shown it at the start.
+

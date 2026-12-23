@@ -14,18 +14,13 @@
  * which one group is sent both online and into a room. The first six are hard (see `hardOf`),
  * which is why they are numbered together.
  *
- * The **search is no longer the article's**. It began as the paper's two-phase multi-neighbourhood
- * local search under simulated-annealing acceptance, and measurement retired that: the repair phase
- * was a deterministic descent that reached a local optimum in its first iteration and never moved
- * again — with perturbation disabled a run logged one improvement in 89,070 iterations — and the
- * temperature was never consulted at all, so answers were identical for T from 2.5 to 8000. What
- * runs now is a **move-level stochastic local search**: sample one move from a composite
- * neighbourhood (reassignment, plus a targeted swap that trades with whoever holds the slot you
- * want), evaluate it by recomputing only the buckets it touches, and accept it by **late acceptance**
- * — a candidate is kept if it is no worse than the one accepted L moves ago. Construction is still
- * the most-constrained-first greedy the paper's alternative random population is judged against.
- * See TIMETABLE-GENERATION.md for the measurements behind each of those choices, and for the
- * parameters that are now vestigial.
+ * The **search is not the article's**, and is not in this file. It is GC-ALNS — an adaptive large
+ * neighbourhood search whose operators are built to close вікна — and lives in `timetable-gc-alns.ts`,
+ * which knows nothing about faculties, workloads or constraint rows. This module is the other half: it
+ * turns a problem as the page has it into genes with explicit domains, hands those over, measures what
+ * comes back with its own exact counters, and reports it in the page's terms. Two searches came before
+ * it, the article's two-phase annealing and a late-acceptance walk over single moves; what each of them
+ * was worth is in TIMETABLE-GENERATION.md §5.10 and §8.
  *
  * Everything the LNU model adds on top of the paper's abstract instance is handled as a **hard
  * filter** rather than as a penalty: a placement is only ever considered if the room is one the
@@ -34,6 +29,8 @@
  * MAX_CLASSES_PER_DAY) forbid it. A requirement with no admissible placement at all is left
  * unplaced and reported, never squeezed in by breaking a rule.
  */
+
+import { type GcSchedule, runGcAlns } from './timetable-gc-alns';
 
 // ── Public shapes ───────────────────────────────────────────────────────────
 
@@ -202,58 +199,53 @@ export interface SolverProblem {
 }
 
 export interface SolverOptions {
-  /** Outer iterations (one local-search round each). */
+  /** Candidates after which the search stops whatever the clock says. The default is a backstop nothing
+   *  reaches; a bound below 10⁹ takes over the search's schedule from the clock, which makes the result a
+   *  function of the inputs and the seed — what a test that needs an exact answer should pin. */
   maxIterations: number;
-  /** Wall-clock budget; the run stops at whichever of the two comes first. */
+  /** Wall-clock budget, and the search's *schedule*: its temperature is a function of the share of this
+   *  that is gone, so a run stopped at half of two minutes is worth less than a run given one. */
   timeLimitMs: number;
-  /**
-   * Moves without a new incumbent before the schedule is perturbed. Scaled by 2000 inside the
-   * loop, because an iteration is now a single move rather than a whole descent to a fixpoint.
-   */
-  stagnationLimit: number;
-  /** L — late acceptance history length. */
-  lahcLength?: number;
-  /** Fraction of candidates drawn from N2 (swap) rather than N1 (reassign). */
-  swapRate?: number;
-  /** Rooms examined per slot before a scan gives up looking for a free one. */
-  roomSample?: number;
-  /** Fraction of candidates drawn from classes currently in a hard violation. */
-  hotShare?: number;
-  /** What one hard violation costs the acceptance test. Finite on purpose. */
-  hardWeight?: number;
-  /** Moves between hot-list refreshes. */
-  hotRefresh?: number;
-  /** Room-domain size below which a scan always looks at every room. */
-  roomScanFullBelow?: number;
-  /** Fraction of candidates drawn from the ejection chain (N4), while the search is still descending. */
-  chainRate?: number;
-  /** Barren moves after which the chain switches off — it helps the descent and hurts the endgame. */
-  chainOffAfter?: number;
+  /** Starting temperature, as a fraction of f(σ) right after construction. */
+  startTemperature: number;
+  /** Final temperature over starting temperature, reached exactly at the deadline. */
+  cooling: number;
+  /** Smallest ruin, in classes, and the largest as a multiple of √(movable classes). */
+  ruinMin: number;
+  ruinScale: number;
+  /** Share of ruins that take the two-day closure of a вікно. */
+  twoDayShare: number;
+  /** Share of ruins aimed at an unplaced class, while there is one. */
+  rescueShare: number;
+  /** Share of seeds drawn from a day with a defect in it rather than from the whole timetable. */
+  hotShare: number;
+  /** Candidates between rebuilds of the lists those seeds come from. */
+  hotRefresh: number;
+  /** Classes the permutation operator exchanges at once. */
+  permutationSize: number;
+  /** Rooms a scan examines per bell when the domain is larger than `roomScanFullBelow`. */
+  roomSample: number;
+  roomScanFullBelow: number;
   seed: number;
 }
 
+/** Every default was measured: TIMETABLE-GENERATION.md §6. */
 export const DEFAULT_OPTIONS: SolverOptions = {
-  // Deliberately far above what any run reaches: the wall-clock budget is the real bound, and an
-  // iteration cap low enough to bite would stop a small instance while it still had seconds of
-  // window reduction left to do. It stays as a backstop against a pathological zero-cost loop.
-  // An iteration is now a single move rather than a descent to a fixpoint, so a run does tens of
-  // millions of them: the old 1,000,000 was reached in 13 seconds of a 30-second budget and silently
-  // ended the search less than half way through. The wall clock is the real bound, as the original
-  // comment here always intended; this stays only as a backstop against a zero-cost loop.
   maxIterations: 2_000_000_000,
   timeLimitMs: 30_000,
-  stagnationLimit: 30,
-  // L — measured, not guessed, and re-measured at scale. A first sweep at n≤400 put the usable
-  // range below ~1000 (at L=50000 the search stopped reaching feasibility at all). A second sweep
-  // at n=3200 and n=12800 showed the optimum is *smaller* still, and does NOT grow with the
-  // instance: at n=3200 soft cost was 638 at L=100 against 876 at L=500 and 3935 at L=1600, and at
-  // n=12800 it was 4508 at L=100 against 23366 at L=500 — an 81% reduction on the largest instance
-  // tested. A long history lets the uphill drift outrun the descent, and the bigger the instance
-  // the more damage that does.
-  lahcLength: 100,
-  // Every measurement in scripts/timetable-bench was taken at 0.5, and the targeted-swap sweep put
-  // the best rate between 0.4 and 0.6 with the optimum rising as the instance grows.
-  swapRate: 0.5,
+  startTemperature: 3e-3,
+  cooling: 3e-5,
+  ruinMin: 3,
+  ruinScale: 0.55,
+  twoDayShare: 0.5,
+  rescueShare: 0.05,
+  hotShare: 0.7,
+  hotRefresh: 50_000,
+  permutationSize: 12,
+  // A full scan stays wherever it is cheap. At n = 3200 (167 rooms) sampling made the answer ~30% worse,
+  // while at n = 31000 (1620 rooms) a full scan spent 123 s of a 520 s budget in construction alone.
+  roomSample: 96,
+  roomScanFullBelow: 256,
   seed: 20260802
 };
 
@@ -305,7 +297,7 @@ export interface Violations {
   mixedOnlineDays: number;
 }
 
-export type SolverPhase = 'PREPARE' | 'CONSTRUCT' | 'REPAIR' | 'WINDOWS' | 'PERTURB' | 'DONE';
+export type SolverPhase = 'PREPARE' | 'CONSTRUCT' | 'REPAIR' | 'WINDOWS' | 'DONE';
 
 export interface SolverProgress {
   phase: SolverPhase;
@@ -320,7 +312,7 @@ export interface SolverProgress {
   placed: number;
   total: number;
   unplaced: number;
-  /** Moves without a new incumbent. The old `temperature` and `intensity` readouts were removed
+  /** Candidates without a new incumbent. The old `temperature` and `intensity` readouts were removed
    *  with the annealing search they described — reporting a frozen number is worse than reporting
    *  nothing. */
   stagnation: number;
@@ -410,6 +402,10 @@ function timesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number
 }
 
 const DAY_SLOTS = 8; // day is 1..7; index 0 is unused, which keeps the arithmetic obvious
+
+/** Why a class with a non-empty domain may still end up with no place. */
+const UNPLACED_REASON =
+  'жодне з дозволених місць не вільне — обмеження «не більше пар на день» або правила аудиторій';
 
 /** The resolved scheduling rules of one subject on one day. */
 interface DayRules {
@@ -674,8 +670,6 @@ export function solveTimetable(
 
   const genes: Gene[] = [];
   const unplaced: SolverUnplaced[] = [];
-  /** Genes construction could not fit; N0 keeps retrying them, so the report is filtered at the end. */
-  const constructionFailures: { key: string; gene: number }[] = [];
 
   // The fallback domain of a workload with no room restriction is *this faculty's* rooms, not
   // everything `roomIds` happens to hold: that table also interned the rooms named by individual
@@ -893,56 +887,6 @@ export function solveTimetable(
   }
 
   for (let i = 0; i < V; i++) indexInsert(i);
-
-  /** How many genes in `bucket` clash with the interval [start, end) of parity `parity`. */
-  function clashesIn(bucket: number[], self: number, start: number, end: number, parity: number): number {
-    let n = 0;
-    for (let k = 0; k < bucket.length; k++) {
-      const j = bucket[k];
-      if (j === self) continue;
-      const o = genes[j];
-      if (!weeksOverlap(parity, o.parity)) continue;
-      if (timesOverlap(start, end, o.start, o.end)) n++;
-    }
-    return n;
-  }
-
-  /** Classes an entity already has on `day` in the calendar week(s) `parity` falls in. */
-  function dayLoadExceeds(bucket: number[], self: number, day: number, parity: number, cap: number): boolean {
-    if (cap < 0) return false;
-    // WEEKLY falls in both weeks, NUMERATOR/DENOMINATOR in one each, so the cap has to hold for
-    // (WEEKLY + NUMERATOR) and for (WEEKLY + DENOMINATOR) separately — counting all three
-    // together would reject a legal timetable that merely alternates two classes in one slot.
-    let inNumerator = parity === PARITY_WEEKLY || parity === PARITY_NUMERATOR ? 1 : 0;
-    let inDenominator = parity === PARITY_WEEKLY || parity === PARITY_DENOMINATOR ? 1 : 0;
-    for (let k = 0; k < bucket.length; k++) {
-      const j = bucket[k];
-      if (j === self) continue;
-      const p = genes[j].parity;
-      if (p === PARITY_WEEKLY || p === PARITY_NUMERATOR) inNumerator++;
-      if (p === PARITY_WEEKLY || p === PARITY_DENOMINATOR) inDenominator++;
-    }
-    return inNumerator > cap || inDenominator > cap;
-  }
-
-  /** Every hard rule that is not about clashing: room eligibility and MAX_CLASSES_PER_DAY. */
-  function placementAllowed(i: number, day: number, start: number, end: number, parity: number, room: number): boolean {
-    const g = genes[i];
-    if (room >= 0 && !timeAllowed(roomRules[room][day] ?? NO_RULES, start, end)) return false;
-    for (const l of g.lecturers) {
-      const cap = (lecturerRules[l][day] ?? NO_RULES).maxPerDay;
-      if (dayLoadExceeds(lecBuckets[l * DAY_SLOTS + day], i, day, parity, cap)) return false;
-    }
-    for (const gr of g.groups) {
-      const cap = (groupRules[gr][day] ?? NO_RULES).maxPerDay;
-      if (dayLoadExceeds(grpBuckets[gr * DAY_SLOTS + day], i, day, parity, cap)) return false;
-    }
-    if (room >= 0) {
-      const cap = (roomRules[room][day] ?? NO_RULES).maxPerDay;
-      if (dayLoadExceeds(roomBuckets[room * DAY_SLOTS + day], i, day, parity, cap)) return false;
-    }
-    return true;
-  }
 
   function place(i: number, day: number, timeIdx: number, parity: number, room: number) {
     indexRemove(i);
@@ -1226,426 +1170,11 @@ export function solveTimetable(
     return Math.round((numerator + denominator) / 2);
   }
 
-  // ── Per-bucket components, for incremental evaluation ─────────────────────
+  // ── The exact measure ─────────────────────────────────────────────────────
   //
-  // Every Π is a sum over buckets, so a move only needs the buckets it touches recomputed rather
-  // than the whole schedule. That is the difference between a search that can afford one candidate
-  // per full `measure()` and one that can afford hundreds of thousands.
-  //
-  // These mirror the aggregate counters exactly — same predicates, same movable-aware skips — but
-  // for one bucket at a time.
-
-  function bucketConf(bucket: number[]): number {
-    let n = 0;
-    for (let x = 0; x < bucket.length; x++) {
-      const a = genes[bucket[x]];
-      if (a.start < 0) continue;
-      for (let y = x + 1; y < bucket.length; y++) {
-        const c = genes[bucket[y]];
-        if (c.start < 0) continue;
-        if (!a.movable && !c.movable) continue;
-        if (!weeksOverlap(a.parity, c.parity)) continue;
-        if (timesOverlap(a.start, a.end, c.start, c.end)) n++;
-      }
-    }
-    return n;
-  }
-
-  function bucketTrav(bucket: number[]): number {
-    let n = 0;
-    for (let x = 0; x < bucket.length; x++) {
-      for (let y = x + 1; y < bucket.length; y++) {
-        if (unreachablePair(genes[bucket[x]], genes[bucket[y]])) n++;
-      }
-    }
-    return n;
-  }
-
-  function absBucketOver(b: number): number {
-    const bucket = absBuckets[b];
-    if (bucket.length < 2) return 0;
-    const cap = abstractCapacity[Math.floor(b / DAY_SLOTS)];
-    if (cap < 0) return 0;
-    let n = 0;
-    for (let week = PARITY_NUMERATOR; week <= PARITY_DENOMINATOR; week++) {
-      for (let x = 0; x < bucket.length; x++) {
-        const a = genes[bucket[x]];
-        if (a.start < 0) continue;
-        if (a.parity !== PARITY_WEEKLY && a.parity !== week) continue;
-        let seen = false;
-        for (let k = 0; k < x && !seen; k++) {
-          const e = genes[bucket[k]];
-          seen = e.start === a.start && (e.parity === PARITY_WEEKLY || e.parity === week);
-        }
-        if (seen) continue;
-        let total = 0;
-        let anyMovable = false;
-        for (let y = 0; y < bucket.length; y++) {
-          const c = genes[bucket[y]];
-          if (c.start < 0) continue;
-          if (c.parity !== PARITY_WEEKLY && c.parity !== week) continue;
-          if (c.start > a.start || c.end <= a.start) continue;
-          total += c.students;
-          if (c.movable) anyMovable = true;
-        }
-        if (anyMovable && total > cap) n++;
-      }
-    }
-    return n;
-  }
-
-  // ── Running counters ──────────────────────────────────────────────────────
-  //
-  // Windows and mixed days are kept as their two weekly sums rather than as the rounded average the
-  // reported Violations carry: rounding is not incrementally maintainable, and a search steered by
-  // a rounded counter is blind to any move that shifts the total by less than a whole unit. The
-  // surrogate below is therefore smooth; the schedule that is finally returned is re-measured
-  // exactly, so nothing that is reported was ever computed this way.
-  const C = { lecConf: 0, grpConf: 0, roomConf: 0, lecTrav: 0, grpTrav: 0, absOver: 0,
-              lecWinN: 0, lecWinD: 0, grpWinN: 0, grpWinD: 0, grpMixN: 0, grpMixD: 0 };
-
-  function rebuildCounters() {
-    C.lecConf = 0; C.grpConf = 0; C.roomConf = 0; C.lecTrav = 0; C.grpTrav = 0; C.absOver = 0;
-    C.lecWinN = 0; C.lecWinD = 0; C.grpWinN = 0; C.grpWinD = 0; C.grpMixN = 0; C.grpMixD = 0;
-    for (let b = 0; b < lecBuckets.length; b++) {
-      const k = lecBuckets[b];
-      C.lecConf += bucketConf(k); C.lecTrav += bucketTrav(k);
-      C.lecWinN += windowsIn(k, PARITY_NUMERATOR); C.lecWinD += windowsIn(k, PARITY_DENOMINATOR);
-    }
-    for (let b = 0; b < grpBuckets.length; b++) {
-      const k = grpBuckets[b];
-      C.grpConf += bucketConf(k); C.grpTrav += bucketTrav(k);
-      C.grpWinN += windowsIn(k, PARITY_NUMERATOR); C.grpWinD += windowsIn(k, PARITY_DENOMINATOR);
-      C.grpMixN += mixedIn(k, PARITY_NUMERATOR); C.grpMixD += mixedIn(k, PARITY_DENOMINATOR);
-    }
-    for (let b = 0; b < roomBuckets.length; b++) C.roomConf += bucketConf(roomBuckets[b]);
-    for (let b = 0; b < absBuckets.length; b++) C.absOver += absBucketOver(b);
-  }
-
-  const W = OBJECTIVE_WEIGHTS;
-  const sq = (x: number) => x * x;
-  /** The smooth surrogate the search descends; hard terms are exact integers. */
-  function surrogate(): number {
-    return W.lecturerConflicts * sq(C.lecConf) + W.groupConflicts * sq(C.grpConf)
-      + W.roomConflicts * sq(C.roomConf) + W.groupTravel * sq(C.grpTrav)
-      + W.lecturerTravel * sq(C.lecTrav) + W.abstractRoomOverflow * sq(C.absOver)
-      + W.lecturerWindows * sq((C.lecWinN + C.lecWinD) / 2)
-      + W.groupWindows * sq((C.grpWinN + C.grpWinD) / 2)
-      + W.mixedOnlineDays * sq((C.grpMixN + C.grpMixD) / 2);
-  }
-  const hardNow = () => C.lecConf + C.grpConf + C.roomConf + C.grpTrav + C.lecTrav + C.absOver;
-
-  // ── One move, evaluated incrementally ─────────────────────────────────────
-  //
-  // Buckets touched by moving gene `i` are those of its lecturers, groups, room and abstract room,
-  // on the day it leaves and the day it arrives — a handful, against the whole schedule.
-  const touchedLec: number[] = [], touchedGrp: number[] = [], touchedRoom: number[] = [], touchedAbs: number[] = [];
-  const addUnique = (arr: number[], v: number) => { for (let k = 0; k < arr.length; k++) if (arr[k] === v) return; arr.push(v); };
-
-  function collectTouched(i: number, newDay: number, newRoom: number) {
-    touchedLec.length = 0; touchedGrp.length = 0; touchedRoom.length = 0; touchedAbs.length = 0;
-    const g = genes[i];
-    const days = g.day === newDay ? [g.day] : [g.day, newDay];
-    for (const d of days) {
-      if (d < 0) continue;
-      for (const l of g.lecturers) addUnique(touchedLec, l * DAY_SLOTS + d);
-      for (const gr of g.groups) addUnique(touchedGrp, gr * DAY_SLOTS + d);
-      if (g.abstractRoom >= 0) addUnique(touchedAbs, g.abstractRoom * DAY_SLOTS + d);
-    }
-    for (const r of [g.room, newRoom]) {
-      if (r < 0) continue;
-      for (const d of days) if (d >= 0) addUnique(touchedRoom, r * DAY_SLOTS + d);
-    }
-  }
-
-  /** Sums the touched buckets' components into `out`, with the sign given. */
-  function accumulate(sign: number) {
-    for (const b of touchedLec) {
-      const k = lecBuckets[b];
-      C.lecConf += sign * bucketConf(k); C.lecTrav += sign * bucketTrav(k);
-      C.lecWinN += sign * windowsIn(k, PARITY_NUMERATOR); C.lecWinD += sign * windowsIn(k, PARITY_DENOMINATOR);
-    }
-    for (const b of touchedGrp) {
-      const k = grpBuckets[b];
-      C.grpConf += sign * bucketConf(k); C.grpTrav += sign * bucketTrav(k);
-      C.grpWinN += sign * windowsIn(k, PARITY_NUMERATOR); C.grpWinD += sign * windowsIn(k, PARITY_DENOMINATOR);
-      C.grpMixN += sign * mixedIn(k, PARITY_NUMERATOR); C.grpMixD += sign * mixedIn(k, PARITY_DENOMINATOR);
-    }
-    for (const b of touchedRoom) C.roomConf += sign * bucketConf(roomBuckets[b]);
-    for (const b of touchedAbs) C.absOver += sign * absBucketOver(b);
-  }
-
-  /**
-   * Offers gene `i` one placement and keeps it if late acceptance allows.
-   *
-   * The whole point of the rewrite: a candidate costs a handful of bucket recomputations rather
-   * than a full `measure()` of the schedule, so the time budget buys hundreds of thousands of
-   * genuine candidates instead of one descent to a fixpoint followed by an inert wait.
-   */
-  function tryMove(i: number, day: number, timeIdx: number, parity: number, room: number): boolean {
-    const g = genes[i];
-    if (g.day === day && g.timeIdx === timeIdx && g.parity === parity && g.room === room) return false;
-    const start = times[timeIdx].startMinutes;
-    const end = start + g.durationMinutes;
-    if (!placementAllowed(i, day, start, end, parity, room)) return false;
-
-    const oldDay = g.day, oldTime = g.timeIdx, oldParity = g.parity, oldRoom = g.room;
-    collectTouched(i, day, room);
-    accumulate(-1);
-    place(i, day, timeIdx, parity, room);
-    accumulate(1);
-
-    const cost = hardNow() * hardWeight + surrogate();
-    const slot = moveCount % lahcLength;
-    const ok = cost <= lahcHistory[slot] || cost <= acceptedCost;
-    if (ok) {
-      acceptedCost = cost;
-      return true;
-    }
-    // Reject: put it back, and undo the counter delta the same way it was applied.
-    accumulate(-1);
-    place(i, oldDay, oldTime, oldParity, oldRoom);
-    accumulate(1);
-    return false;
-  }
-
-  /** Does gene `g` admit this exact (day, time, parity) triple? Its domain already encodes the
-   *  bell set it runs on and the NOT_BEFORE/NOT_AFTER/UNAVAILABLE rules of everyone involved. */
-  function hasSlot(g: Gene, packed: number): boolean {
-    const a = g.slots;
-    for (let k = 0; k < a.length; k++) if (a[k] === packed) return true;
-    return false;
-  }
-  /**
-   * Is `room` in this class's domain?
-   *
-   * A class that names no room has the *whole faculty* as its domain — 1,620 rooms on the largest
-   * instance here — so a linear membership test made every swap attempt O(rooms). Measured, that
-   * held the search to 2,285 moves/s at n=31000 against 13,000/s at n=12800. A class with the full
-   * domain needs no scan at all: the question is only whether the room belongs to this faculty,
-   * which is one array read.
-   */
-  function hasRoom(g: Gene, room: number): boolean {
-    if (room < 0) return g.rooms.length > 0 && g.rooms[0] === -1;
-    if (g.anyRoom) return isFacultyRoom[room] === 1;
-    const a = g.rooms;
-    for (let k = 0; k < a.length; k++) if (a[k] === room) return true;
-    return false;
-  }
-
-  /**
-   * N2: two classes exchange their whole placement.
-   *
-   * A reassignment alone cannot move a class into an occupied slot, so once the timetable is dense
-   * the single-move neighbourhood is mostly blocked — which is exactly when a swap is the only way
-   * through. This is the "composite neighbourhood" every state-of-the-art result uses; the two
-   * moves are evaluated as one candidate, because either half alone is usually worse than both.
-   */
-  function trySwap(i: number, j: number): boolean {
-    if (i === j) return false;
-    const gi = genes[i], gj = genes[j];
-    if (gi.timeIdx < 0 || gj.timeIdx < 0) return false;
-    const pi = packSlot(gi.day, gi.timeIdx, gi.parity);
-    const pj = packSlot(gj.day, gj.timeIdx, gj.parity);
-    if (pi === pj && gi.room === gj.room) return false;
-    // Each must admit the other's slot and room, or the exchange would break a hard filter.
-    if (!hasSlot(gi, pj) || !hasSlot(gj, pi)) return false;
-    if (!hasRoom(gi, gj.room) || !hasRoom(gj, gi.room)) return false;
-
-    const iDay = gi.day, iTime = gi.timeIdx, iPar = gi.parity, iRoom = gi.room;
-    const jDay = gj.day, jTime = gj.timeIdx, jPar = gj.parity, jRoom = gj.room;
-
-    collectTouched(i, jDay, jRoom);
-    const lecN = touchedLec.slice(), grpN = touchedGrp.slice(), roomN = touchedRoom.slice(), absN = touchedAbs.slice();
-    collectTouched(j, iDay, iRoom);
-    for (const b of lecN) addUnique(touchedLec, b);
-    for (const b of grpN) addUnique(touchedGrp, b);
-    for (const b of roomN) addUnique(touchedRoom, b);
-    for (const b of absN) addUnique(touchedAbs, b);
-
-    accumulate(-1);
-    place(i, jDay, jTime, jPar, jRoom);
-    place(j, iDay, iTime, iPar, iRoom);
-    accumulate(1);
-
-    // MAX_CLASSES_PER_DAY is the one rule the domains do not carry, so it is checked on the result
-    // rather than on the candidate.
-    const legal = placementAllowed(i, gi.day, gi.start, gi.end, gi.parity, gi.room)
-               && placementAllowed(j, gj.day, gj.start, gj.end, gj.parity, gj.room);
-    const cost = hardNow() * hardWeight + surrogate();
-    const slot = moveCount % lahcLength;
-    if (legal && (cost <= lahcHistory[slot] || cost <= acceptedCost)) {
-      acceptedCost = cost;
-      return true;
-    }
-    accumulate(-1);
-    place(i, iDay, iTime, iPar, iRoom);
-    place(j, jDay, jTime, jPar, jRoom);
-    accumulate(1);
-    return false;
-  }
-
-  /**
-   * N2′: a *targeted* exchange — pick the placement you want, and trade with whoever holds it.
-   *
-   * A uniformly random pair almost never admits each other's slot and room, so a random swap is
-   * mostly a cheap rejection: raising the swap rate to 0.5 raised the iteration count by 60% and
-   * made the answer worse. Choosing the partner by what is actually blocking the move you wanted
-   * makes nearly every attempt a real candidate, which is what the composite neighbourhoods in the
-   * literature are doing.
-   */
-  function tryTargetedSwap(i: number): boolean {
-    const gi = genes[i];
-    if (!gi.slots.length || !gi.rooms.length) return false;
-    const packed = gi.slots[(rnd() * gi.slots.length) | 0];
-    const room = gi.rooms[(rnd() * gi.rooms.length) | 0];
-    if (room < 0) return false;               // roomless classes have nobody to trade a room with
-    const day = unpackDay(packed);
-    const timeIdx = unpackTime(packed);
-    const parity = unpackParity(packed);
-    const start = times[timeIdx].startMinutes;
-    const end = start + gi.durationMinutes;
-
-    // Who is in the way?
-    const bucket = roomBuckets[room * DAY_SLOTS + day];
-    let j = -1;
-    for (let k = 0; k < bucket.length; k++) {
-      const c = genes[bucket[k]];
-      if (c === gi || !c.movable || c.start < 0) continue;
-      if (!weeksOverlap(parity, c.parity)) continue;
-      if (timesOverlap(start, end, c.start, c.end)) { j = bucket[k]; break; }
-    }
-    if (j < 0) return tryMove(i, day, timeIdx, parity, room);   // nobody there — a plain move
-    return trySwap(i, j);
-  }
-
-  /**
-   * An ejection chain: put a class where it wants to go, then find the class that was in the way and
-   * let it go where *it* wants — recursively — instead of forcing it into the hole the first one
-   * left.
-   *
-   * `tryTargetedSwap` is the depth-1 special case with a mandatory swap-back, and the swap-back is
-   * the restriction: B has to accept exactly A's old placement, which is usually a placement B has
-   * already rejected. A chain lets B take its own best free slot and passes the problem to whoever
-   * that displaces, so it can express rearrangements no sequence of single moves reaches — each
-   * intermediate state is worse, and a move-at-a-time search will not walk through them.
-   *
-   * This is the last neighbourhood the evidence pointed at, after a restart (cycle 18) and
-   * ruin-and-recreate (cycle 19) both failed to leave the converged basin.
-   *
-   * The whole chain is one candidate: applied, costed once, and accepted or unwound as a unit.
-   */
-  const CHAIN_DEPTH = 3;
-
-  function tryEjectionChain(i: number): boolean {
-    const gi = genes[i];
-    if (!gi.slots.length || !gi.rooms.length) return false;
-    const packed = gi.slots[(rnd() * gi.slots.length) | 0];
-    const room0 = gi.rooms[(rnd() * gi.rooms.length) | 0];
-    if (room0 < 0) return false;
-    let day = unpackDay(packed), timeIdx = unpackTime(packed), parity = unpackParity(packed);
-    let room = room0;
-    let start = times[timeIdx].startMinutes, end = start + gi.durationMinutes;
-    if (!placementAllowed(i, day, start, end, parity, room)) return false;
-
-    // Everything the chain touched, oldest first, so it can be unwound exactly.
-    const undo: number[] = [];
-    const moved = new Set<number>();
-
-    const applyMove = (k: number, d: number, t: number, p: number, r: number) => {
-      const g = genes[k];
-      undo.push(k, g.day, g.timeIdx, g.parity, g.room);
-      moved.add(k);
-      collectTouched(k, d, r);
-      accumulate(-1);
-      place(k, d, t, p, r);
-      accumulate(1);
-    };
-
-    applyMove(i, day, timeIdx, parity, room);
-
-    for (let depth = 0; depth < CHAIN_DEPTH; depth++) {
-      // Who is now double-booked in the room the last link took?
-      const bucket = roomBuckets[room * DAY_SLOTS + day];
-      let j = -1;
-      for (let k = 0; k < bucket.length; k++) {
-        const c = genes[bucket[k]];
-        if (moved.has(bucket[k]) || !c.movable || c.start < 0) continue;
-        if (!weeksOverlap(parity, c.parity)) continue;
-        if (timesOverlap(start, end, c.start, c.end)) { j = bucket[k]; break; }
-      }
-      if (j < 0) break;                      // nobody displaced — the chain closes cleanly
-
-      const spot = scanBest(j, true);
-      if (!spot) break;                      // leave j where it is and let the cost decide
-      applyMove(j, spot.day, spot.timeIdx, spot.parity, spot.room);
-      day = spot.day; timeIdx = spot.timeIdx; parity = spot.parity; room = spot.room;
-      start = times[timeIdx].startMinutes; end = start + genes[j].durationMinutes;
-      if (room < 0) break;                   // j is roomless where it landed: nothing to displace
-    }
-
-    const cost = hardNow() * hardWeight + surrogate();
-    const slot = moveCount % lahcLength;
-    if (cost <= lahcHistory[slot] || cost <= acceptedCost) {
-      acceptedCost = cost;
-      return true;
-    }
-    for (let k = undo.length - 5; k >= 0; k -= 5) {
-      const gi2 = undo[k], d = undo[k + 1], t = undo[k + 2], p = undo[k + 3], r = undo[k + 4];
-      collectTouched(gi2, d, r);
-      accumulate(-1);
-      place(gi2, d, t, p, r);
-      accumulate(1);
-    }
-    return false;
-  }
-
-  // ── Endgame focus: the classes actually in a hard violation ───────────────
-  //
-  // A run at n=31000 ends with about five violations among 29,760 classes, so a uniformly drawn
-  // class is one of the guilty parties roughly 0.03% of the time and effectively the whole budget
-  // is spent polishing a schedule that is already feasible everywhere else. Drawing candidates from
-  // the offenders instead is the min-conflicts heuristic, and it is what turns "nearly feasible"
-  // into feasible.
-  //
-  // The scan is a full pass, so it is amortised over tens of thousands of moves and only runs while
-  // something is actually broken.
-  let hotList: number[] = [];
-  let hotStamp = -1;
-
-  function refreshHot() {
-    const seen = new Set<number>();
-    const add = (i: number) => { if (genes[i].movable) seen.add(i); };
-    const scanConf = (buckets: number[][]) => {
-      for (let b = 0; b < buckets.length; b++) {
-        const bucket = buckets[b];
-        for (let x = 0; x < bucket.length; x++) {
-          const a = genes[bucket[x]];
-          if (a.start < 0) continue;
-          for (let y = x + 1; y < bucket.length; y++) {
-            const c = genes[bucket[y]];
-            if (c.start < 0 || (!a.movable && !c.movable)) continue;
-            if (weeksOverlap(a.parity, c.parity) && timesOverlap(a.start, a.end, c.start, c.end)) {
-              add(bucket[x]); add(bucket[y]);
-            }
-          }
-        }
-      }
-    };
-    const scanTrav = (buckets: number[][]) => {
-      for (let b = 0; b < buckets.length; b++) {
-        const bucket = buckets[b];
-        for (let x = 0; x < bucket.length; x++) for (let y = x + 1; y < bucket.length; y++) {
-          if (unreachablePair(genes[bucket[x]], genes[bucket[y]])) { add(bucket[x]); add(bucket[y]); }
-        }
-      }
-    };
-    scanConf(lecBuckets); scanConf(grpBuckets); scanConf(roomBuckets);
-    scanTrav(lecBuckets); scanTrav(grpBuckets);
-    for (let b = 0; b < absBuckets.length; b++) if (absBucketOver(b) > 0) for (const g of absBuckets[b]) add(g);
-    hotList = [...seen];
-  }
-
+  // A full pass over every bucket. The search keeps its own incremental counters over its own flat
+  // arrays (timetable-gc-alns.ts); these are written separately, from the definitions, and are what is
+  // reported — so a bug in the fast ones shows up as a disagreement rather than as a good result.
   function measure(): Violations {
     return {
       lecturerConflicts: conflictTotal(lecBuckets),
@@ -1684,212 +1213,11 @@ export function solveTimetable(
     v.lecturerConflicts + v.groupConflicts + v.roomConflicts + v.groupTravel + v.lecturerTravel
     + v.abstractRoomOverflow;
 
-  // ── Construction ──────────────────────────────────────────────────────────
-  // Most-constrained-first: a requirement with one viable placement has to claim it before a
-  // requirement with a hundred takes it for a marginal gain. This is the saturation-degree idea
-  // from graph colouring (DSATUR), which is where the timetabling literature's greedy heuristics
-  // come from, applied to |slots| × |rooms| rather than to a colour count.
-
-  // `avoid` defaults to -2, not -1: -1 is a *real* room value now — the whole room domain of a
-  // class held in an abstract room or online — so -1 as "nothing to avoid" would make the scan
-  // skip the only choice such a class has and report it as unplaceable.
-  /** How many rooms of a class's domain one scan looks at before giving up on finding a free one. */
-  // Sampling the room domain is only worth its cost when a full scan is genuinely unaffordable.
-  // Measured: at n=3200 (167 rooms) sampling made the answer ~30% worse, while at n=31000 (1620
-  // rooms) a full scan spent 123 s of a 520 s budget in construction alone. So the full scan stays
-  // wherever it is cheap, and the sample takes over only above a threshold.
-  const ROOM_SAMPLE = opts.roomSample ?? 96;
-  const ROOM_SCAN_FULL_BELOW = opts.roomScanFullBelow ?? 256;
-
-  function scanBest(i: number, wantWindows: boolean, avoid: number = -2, wide: boolean = false):
-      { day: number; timeIdx: number; parity: number; room: number; overlap: number; windows: number } | null {
-    const g = genes[i];
-    let best: { day: number; timeIdx: number; parity: number; room: number; overlap: number; windows: number } | null = null;
-    const slots = g.slots;
-    const offset = slots.length ? Math.floor(rnd() * slots.length) : 0;
-
-    for (let s = 0; s < slots.length; s++) {
-      const packed = slots[(s + offset) % slots.length];
-      const day = unpackDay(packed);
-      const parity = unpackParity(packed);
-      const timeIdx = unpackTime(packed);
-      const start = times[timeIdx].startMinutes;
-      const end = start + g.durationMinutes;
-
-      // Fast filter, as in the article's N1: skip a slot where the lecturer is already busy.
-      let peopleOverlap = 0;
-      for (const l of g.lecturers) peopleOverlap += clashesIn(lecBuckets[l * DAY_SLOTS + day], i, start, end, parity);
-      for (const gr of g.groups) peopleOverlap += clashesIn(grpBuckets[gr * DAY_SLOTS + day], i, start, end, parity);
-      if (best && peopleOverlap > best.overlap) continue;
-
-      const rooms = g.rooms;
-      const roomOffset = rooms.length ? Math.floor(rnd() * rooms.length) : 0;
-      // Restricted candidate list. A class that names no room has the whole faculty as its domain,
-      // so scanning every room makes construction O(n²) in the room count: measured at 1.3 s for
-      // n=3200, 17.8 s at n=12800 and 123 s at n=31000 — two minutes before the search takes its
-      // first move. Sampling a bounded number instead makes it linear. `wide` below restores the
-      // full scan for the cases that need it.
-      const limit = (wide || rooms.length <= ROOM_SCAN_FULL_BELOW) ? rooms.length : Math.min(rooms.length, ROOM_SAMPLE);
-      for (let r = 0; r < limit; r++) {
-        const room = rooms[(r + roomOffset) % rooms.length];
-        if (room === avoid) continue;
-        if (!placementAllowed(i, day, start, end, parity, room)) continue;
-        // room = -1 is the whole domain of a class held in an abstract room or online: it is in
-        // no room, so it contests none.
-        const overlap = peopleOverlap
-          + (room >= 0 ? clashesIn(roomBuckets[room * DAY_SLOTS + day], i, start, end, parity) : 0);
-        if (best && overlap > best.overlap) continue;
-        const windows = wantWindows && overlap === 0 ? windowCostAt(i, day) : 0;
-        if (!best || overlap < best.overlap || (overlap === best.overlap && windows < best.windows)) {
-          best = { day, timeIdx, parity, room, overlap, windows };
-        }
-        if (overlap === 0 && !wantWindows) return best;
-        if (overlap === 0 && windows === 0) return best;
-      }
-    }
-    return best;
-  }
-
-  /**
-   * The soft cost gene `i` would live inside on `day`, counted for its own lecturers and groups:
-   * the windows it sits in, plus the mixed online/in-room days it takes part in.
-   *
-   * Everything is expressed in units of one *lecturer* window, using the objective's own exchange
-   * rates — 4 = β(groupWindows)/β(lecturerWindows) = 20/5, 6 = β(mixedOnlineDays)/β(lecturerWindows)
-   * = 30/5 — so the local decision trades the three against each other exactly as f does. Π₉ is in
-   * here rather than only in `measure` because a term the scan cannot see is a term the search
-   * only ever scores, never steers by: `scanBest` breaks a tie on this number, so without it a
-   * class would be as happy to land on a group's campus day as on its online one.
-   */
-  function windowCostAt(i: number, day: number): number {
-    const g = genes[i];
-    let n = 0;
-    for (const l of g.lecturers) {
-      n += windowsIn(lecBuckets[l * DAY_SLOTS + day], PARITY_NUMERATOR)
-        + windowsIn(lecBuckets[l * DAY_SLOTS + day], PARITY_DENOMINATOR);
-    }
-    for (const gr of g.groups) {
-      const bucket = grpBuckets[gr * DAY_SLOTS + day];
-      n += 4 * (windowsIn(bucket, PARITY_NUMERATOR) + windowsIn(bucket, PARITY_DENOMINATOR))
-        + 6 * (mixedIn(bucket, PARITY_NUMERATOR) + mixedIn(bucket, PARITY_DENOMINATOR));
-    }
-    return n;
-  }
-
-  function construct() {
-    // Clear every movable gene, then place them most-constrained-first.
-    for (const i of movable) {
-      indexRemove(i);
-      const g = genes[i];
-      g.day = -1; g.timeIdx = -1; g.room = -1; g.start = -1; g.end = -1;
-      // `building` is not derived from `day`, so it has to be reset here too, or an unplaced gene
-      // would keep the building of the room it last sat in.
-      g.building = buildingFor(g, -1);
-    }
-    const order = [...movable].sort((a, b) => {
-      const ga = genes[a], gb = genes[b];
-      const da = ga.slots.length * ga.rooms.length;
-      const db = gb.slots.length * gb.rooms.length;
-      if (da !== db) return da - db;
-      return (gb.lecturers.length + gb.groups.length) - (ga.lecturers.length + ga.groups.length);
-    });
-
-    for (const i of order) {
-      // The sample answers almost every class while the timetable is still sparse; only the ones it
-      // cannot place cleanly pay for a full scan, which is exactly where the extra cost is worth it.
-      let best = scanBest(i, true);
-      if (!best || best.overlap > 0) {
-        const full = scanBest(i, true, -2, true);
-        if (full && (!best || full.overlap < best.overlap)) best = full;
-      }
-      if (best) {
-        place(i, best.day, best.timeIdx, best.parity, best.room);
-        continue;
-      }
-      // Its domain is not empty (that was caught while the gene was built) — every admissible
-      // placement is closed by a per-day cap other classes have already used up, or by a room rule
-      // on the only rooms still free. If it was already scheduled, put it back where it was rather
-      // than leaving a hole the rest of the run would schedule into.
-      const g = genes[i];
-      const req = requirements[g.reqIndex];
-      unplaced.push({
-        key: req.key,
-        courseName: req.courseName,
-        hourType: req.hourType,
-        reason: 'жодне з дозволених місць не вільне — обмеження «не більше пар на день» або правила аудиторій'
-      });
-      constructionFailures.push({ key: req.key, gene: i });
-      pendingUnplaced++;
-      const cur = req.current;
-      if (!cur) continue;
-      const timeIdx = timeIdxById.get(cur.classStartTimeId) ?? -1;
-      // A roomless class is put back roomless; only a class that is *supposed* to be in a room
-      // needs one to be restored.
-      const room = g.placeKind === PLACE_ROOM ? (cur.roomId ? roomIdx.get(cur.roomId) ?? -1 : -1) : -1;
-      if (timeIdx < 0 || (g.placeKind === PLACE_ROOM && room < 0)) continue;
-      const start = times[timeIdx].startMinutes;
-      const parity = parityCode(cur.weekParity);
-      if (!placementAllowed(i, cur.dayOfWeek, start, start + g.durationMinutes, parity, room)) continue;
-      place(i, cur.dayOfWeek, timeIdx, parity, room);
-      pendingUnplaced--;
-    }
-  }
-
-  /** Movable genes with no placement right now — the work N0 has outstanding. */
-  let pendingUnplaced = 0;
-
-  // ── Perturbation ──────────────────────────────────────────────────────────
-
-  function perturb(strength: number) {
-    const n = Math.max(1, Math.floor(movable.length * strength));
-    for (let k = 0; k < n; k++) {
-      const i = movable[Math.floor(rnd() * movable.length)];
-      const g = genes[i];
-      if (!g.slots.length || !g.rooms.length) continue;
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const packed = g.slots[Math.floor(rnd() * g.slots.length)];
-        const day = unpackDay(packed);
-        const parity = unpackParity(packed);
-        const timeIdx = unpackTime(packed);
-        const start = times[timeIdx].startMinutes;
-        const end = start + g.durationMinutes;
-        const room = g.rooms[Math.floor(rnd() * g.rooms.length)];
-        if (!placementAllowed(i, day, start, end, parity, room)) continue;
-        place(i, day, timeIdx, parity, room);
-        break;
-      }
-    }
-  }
-
   // ── Snapshots ─────────────────────────────────────────────────────────────
 
-  interface Snapshot { day: Int16Array; timeIdx: Int32Array; room: Int32Array; parity: Int8Array }
-
-  function snapshotInto(s: Snapshot): Snapshot {
-    for (let i = 0; i < movableCount; i++) {
-      s.day[i] = genes[i].day;
-      s.timeIdx[i] = genes[i].timeIdx;
-      s.room[i] = genes[i].room;
-      s.parity[i] = genes[i].parity;
-    }
-    return s;
-  }
-
-  function snapshot(): Snapshot {
-    const s: Snapshot = {
-      day: new Int16Array(movableCount),
-      timeIdx: new Int32Array(movableCount),
-      room: new Int32Array(movableCount),
-      parity: new Int8Array(movableCount)
-    };
-    for (let i = 0; i < movableCount; i++) {
-      s.day[i] = genes[i].day;
-      s.timeIdx[i] = genes[i].timeIdx;
-      s.room[i] = genes[i].room;
-      s.parity[i] = genes[i].parity;
-    }
-    return s;
-  }
+  // The search hands its timetable back as four arrays over the genes; these two turn one into the
+  // index above, for the exact measure and the conflict report, or straight into assignments.
+  type Snapshot = GcSchedule;
 
   function restore(s: Snapshot) {
     for (let i = 0; i < movableCount; i++) {
@@ -1900,10 +1228,8 @@ export function solveTimetable(
 
   // ── Search ────────────────────────────────────────────────────────────────
 
-  const history: { iteration: number; objective: number }[] = [];
-
   const emit = (phase: SolverPhase, iteration: number, v: Violations, f: number, stagnation: number,
-                snap?: Snapshot) => {
+                missing: number, snap?: Snapshot) => {
     onProgress({
       phase,
       iteration,
@@ -1912,11 +1238,11 @@ export function solveTimetable(
       objective: f,
       violations: v,
       hardTotal: hardOf(v),
-      placed: movable.filter((i) => genes[i].day >= 0).length,
+      placed: movable.length - missing,
       // Only the genes this run may move — a "fill the gaps" run whose faculty is mostly scheduled
       // would otherwise read as "12 of 1400 placed".
       total: movable.length,
-      unplaced: pendingUnplaced,
+      unplaced: missing,
       stagnation,
       assignments: snap ? assignmentsFrom(snap) : undefined
     });
@@ -1948,169 +1274,93 @@ export function solveTimetable(
     return out;
   }
 
-  emit('PREPARE', 0, measure(), 0, 0);
+  emit('PREPARE', 0, measure(), 0, 0, movable.filter((i) => genes[i].day < 0).length);
 
-  construct();
-
-  let current = measure();
-  let currentF = objectiveOf(current);
-  let best = snapshot();
-  let bestV = current;
-  let bestF = currentF;
-  history.push({ iteration: 0, objective: bestF });
-  emit('CONSTRUCT', 0, bestV, bestF, 0);
-
-  // ── Search: move-level stochastic local search under late acceptance ──────
-  //
-  // The previous loop descended to a local optimum in its first iteration and then re-ran the same
-  // deterministic descent forever, measured: with perturbation disabled it logged one improvement
-  // in 89,070 iterations and never left the construction value. All of its progress came from
-  // kicking 15-30% of the schedule at random and descending again — a very coarse instrument.
-  //
-  // This replaces it with the shape every state-of-the-art timetabling result uses: sample a single
-  // move, evaluate it incrementally, accept it by a rule that tolerates drift. Late Acceptance Hill
-  // Climbing is the rule — a candidate is kept if it is no worse than the one accepted L moves ago
-  // — chosen because it needs no temperature, and temperature was measured to be irrelevant here
-  // (T from 2.5 to 8000 gave identical answers).
-  rebuildCounters();
-  // A finite price on a hard violation, not an absolute rank. With `hard × 1e12` any move that
-  // *temporarily* makes things worse costs a trillion and is always rejected, so a schedule with a
-  // single stuck violation can never be repaired — measured on one n=6400 instance that returned
-  // byte-identical results at 30 s, 60 s and 120 s. Escaping usually needs to pass through a worse
-  // state; this sets how much that is allowed to cost.
-  // What one hard violation costs the acceptance test, measured in units of THIS instance's own
-  // objective rather than as an absolute number.
-  //
-  // A fixed weight cannot be right: f is a sum of squared counters, so it grows with the square of
-  // the instance. 1e8 is an enormous penalty at n=400 (f ≈ 1e5) and a rounding error at n=31000
-  // (f ≈ 2e10), which is exactly what the measurements showed — 5/5 feasible and best-in-class soft
-  // at n≤12800, then soft 57584 against 9977 for the infinite rank at n=31000, because feasibility
-  // had stopped mattering to the search at all.
-  //
-  // Taking it as a fraction of the objective right after construction makes it scale-free: one hard
-  // violation always costs about as much as a 2% swing in the whole soft cost — enough to dominate
-  // any single soft move, finite enough to let the search pass through a worse state to repair a
-  // stuck one.
-  const hardWeight = opts.hardWeight ?? Math.max(1_000_000, surrogate() * 0.02);
-  let acceptedCost = hardNow() * hardWeight + surrogate();
-  // The floor exists only to stop a caller passing 0 or a negative, which would make the history
-  // array empty and the acceptance test read undefined. It used to be 50, which silently turned an
-  // L=1 request into L=50 — a request for a greedy descent got a short-history late acceptance
-  // instead, and every parameter sweep we ran reported the range the clamp allowed without giving
-  // any signal that it had done so. The shipped default is L=100 and is unaffected by this change.
-  const lahcLength = Math.max(1, opts.lahcLength ?? 5000);
-  const lahcHistory = new Float64Array(lahcLength).fill(acceptedCost);
-  let moveCount = 0;
-  const swapRate = opts.swapRate ?? 0.3;
-  const hotShare = opts.hotShare ?? 0.7;
-  const hotRefresh = opts.hotRefresh ?? 50000;
-
-  let bestCost = acceptedCost;
-  let bestHard = hardNow();
-  snapshotInto(best);
-  bestV = measure();
-  bestF = objectiveOf(bestV);
-
-  let iteration = 0;
-  let lastEmit = 0;
-  let lastSnapshotEmit = 0;
-  let sinceBest = 0;
-  /**
-   * Share of candidates drawn from the ejection chain rather than a swap or a reassignment —
-   * **while the search is still descending**.
-   *
-   * Measured, the chain is worth 28-46% on every instance that is still improving and costs 28% on
-   * every instance that has converged: same instance, same rate, same seed, n=12,800 gives 652
-   * against the plain search's 913 at two minutes and 560 against its 438 at five. It is not a size
-   * effect. A chain displaces up to four classes at once, which is what you want while there is
-   * structure to break up and exactly wrong while polishing the last twenty windows — at that point
-   * every candidate it offers is a large perturbation the acceptance test has to reject.
-   *
-   * So it is switched off once the incumbent stops moving, using the counter the loop already keeps.
-   * The threshold is generous on purpose: the point is to stop the chain during the endgame, not to
-   * ration it during the descent.
-   */
-  const chainRate = opts.chainRate ?? 0.15;
-  const chainOffAfter = opts.chainOffAfter ?? 20_000;
-  let improvements = 0;
-
-  while (iteration < opts.maxIterations && !shouldStop()) {
-    // The clock is read once per block of moves rather than once per move: Date.now() would
-    // otherwise be a measurable fraction of the work at this move rate.
-    if ((iteration & 1023) === 0 && Date.now() >= deadline) break;
-    iteration++;
-
-    // While anything is still infeasible, most candidates come from the classes responsible for it.
-    if (hardNow() > 0 && iteration - hotStamp > hotRefresh) { refreshHot(); hotStamp = iteration; }
-    const useHot = hotList.length > 0 && hardNow() > 0 && rnd() < hotShare;
-    const i = useHot ? hotList[(rnd() * hotList.length) | 0] : movable[(rnd() * movable.length) | 0];
-    const g = genes[i];
-    if (!g.slots.length || !g.rooms.length) continue;
-    moveCount++;
-    if (sinceBest < chainOffAfter && rnd() < chainRate) {
-      tryEjectionChain(i);
-    } else if (rnd() < swapRate) {
-      tryTargetedSwap(i);
-    } else {
-      const packed = g.slots[(rnd() * g.slots.length) | 0];
-      const room = g.rooms[(rnd() * g.rooms.length) | 0];
-      tryMove(i, unpackDay(packed), unpackTime(packed), unpackParity(packed), room);
-    }
-
-    const slot = moveCount % lahcLength;
-    if (lahcHistory[slot] > acceptedCost) lahcHistory[slot] = acceptedCost;
-
-    // The incumbent is still chosen lexicographically — fewer hard violations always wins,
-    // whatever it costs in windows. Only the acceptance test is allowed to cross the cliff.
-    const hardHere = hardNow();
-    if (hardHere < bestHard || (hardHere === bestHard && acceptedCost < bestCost)) {
-      bestHard = hardHere;
-      bestCost = acceptedCost;
-      snapshotInto(best);
-      sinceBest = 0;
-      // NOT `measure()` here. It is a full pass over every bucket — precisely what the incremental
-      // counters exist to avoid — and this branch fires on most moves early in a run, so it made the
-      // whole search O(n) per move again: measured, 13,000 moves/s at n=12800 fell to 2,100/s at
-      // n=31000. The exact violations are computed once at the end, from the restored best.
-      bestF = acceptedCost;
-      if ((improvements++ & 255) === 0) history.push({ iteration, objective: bestF });
-    } else {
-      sinceBest++;
-    }
-
-    if (hardNow() === 0 && C.lecWinN + C.lecWinD === 0 && C.grpWinN + C.grpWinD === 0
-        && C.grpMixN + C.grpMixD === 0) break;
-
-    // A kick only when late acceptance has genuinely run out of room.
-    if (sinceBest > opts.stagnationLimit * 2000) {
-      emit('PERTURB', iteration, bestV, bestF, sinceBest);
-      perturb(0.1 + 0.1 * rnd());
-      rebuildCounters();
-      acceptedCost = hardNow() * hardWeight + surrogate();
-      lahcHistory.fill(acceptedCost);
-      sinceBest = 0;
-    }
-
-    if ((iteration & 4095) === 0) {
-      const now = Date.now();
-      if (now - lastEmit > 120) {
-        lastEmit = now;
-        // Progress messages are the only consumer of the exact counters mid-run, and they arrive
-        // about eight times a second, so paying for a full measure here is affordable where paying
-        // for one per improvement was not.
-        bestV = measure();
-        const withSnapshot = now - lastSnapshotEmit > 1000;
-        if (withSnapshot) lastSnapshotEmit = now;
-        emit(hardOf(bestV) > 0 ? 'REPAIR' : 'WINDOWS', iteration, bestV, bestF, sinceBest,
-             withSnapshot ? best : undefined);
-      }
-    }
+  // The rules the domains above do not already carry: the per-day caps, which are a property of a set of
+  // placements, and the rooms' own hours, which depend on the room as well as the bell.
+  const people = lecturerIds.length + groupIds.length;
+  const personCap = new Int32Array(people * DAY_SLOTS).fill(-1);
+  const roomCap = new Int32Array(roomIds.length * DAY_SLOTS).fill(-1);
+  const roomHasTimeRule = new Uint8Array(roomIds.length * DAY_SLOTS);
+  for (let d = 1; d < DAY_SLOTS; d++) {
+    lecturerRules.forEach((r, l) => { personCap[l * DAY_SLOTS + d] = r[d].maxPerDay; });
+    groupRules.forEach((r, g) => { personCap[(lecturerIds.length + g) * DAY_SLOTS + d] = r[d].maxPerDay; });
+    roomRules.forEach((r, k) => {
+      const rule = r[d];
+      roomCap[k * DAY_SLOTS + d] = rule.maxPerDay;
+      roomHasTimeRule[k * DAY_SLOTS + d] =
+        rule.notBefore >= 0 || rule.notAfter !== NO_RULES.notAfter || rule.windows.length > 0 ? 1 : 0;
+    });
   }
 
-  restore(best);
+  let lastSnapshotEmit = 0;
+  const found = runGcAlns({
+    classes: genes.map((g) => ({
+      movable: g.movable,
+      lecturers: g.lecturers,
+      groups: g.groups,
+      durationMinutes: g.durationMinutes,
+      slots: Array.from(g.slots, (v) => ({ day: unpackDay(v), timeIdx: unpackTime(v), parity: unpackParity(v) })),
+      rooms: g.rooms,
+      anyRoom: g.anyRoom,
+      placeKind: g.placeKind,
+      abstractRoom: g.abstractRoom,
+      homeBuilding: g.homeBuilding,
+      students: g.students,
+      day: g.day,
+      timeIdx: g.timeIdx,
+      parity: g.parity,
+      room: g.room,
+      start: g.start
+    })),
+    nLecturers: lecturerIds.length,
+    nGroups: groupIds.length,
+    nRooms: roomIds.length,
+    bellStarts: times.map((t) => t.startMinutes),
+    days,
+    roomBuilding: Int32Array.from(roomBuildingIdx),
+    isFacultyRoom,
+    abstractCapacity,
+    personCap,
+    roomCap,
+    roomHasTimeRule,
+    roomTimeAllowed: (room, day, start, end) => timeAllowed(roomRules[room][day], start, end),
+    travelBetween,
+    travelKnown,
+    abstractTravelMinutes,
+    commuteMinutes,
+    weights: OBJECTIVE_WEIGHTS
+  }, {
+    ...opts,
+    deadline,
+    maxCandidates: opts.maxIterations
+  }, rnd, (s, phase, best) => {
+    // A schedule rides along about once a second: stopping a worker means terminating it, so what the
+    // page was last sent is what «Зупинити» keeps.
+    const now = Date.now();
+    const withSnapshot = now - lastSnapshotEmit > 1000;
+    if (withSnapshot) lastSnapshotEmit = now;
+    emit(phase === 'CONSTRUCT' ? 'CONSTRUCT' : s.hard > 0 || s.unplaced > 0 ? 'REPAIR' : 'WINDOWS',
+         s.candidates, s.counters, s.objective, s.stagnation, s.unplaced, withSnapshot ? best : undefined);
+  }, shouldStop);
+
+  restore(found.best);
   const finalV = measure();
   const finalF = objectiveOf(finalV);
-  emit('DONE', iteration, finalV, finalF, sinceBest);
+  for (const i of movable) {
+    if (genes[i].day >= 0) continue;
+    // Its domain is not empty (that was caught while the gene was built) — every admissible placement
+    // stayed closed to the end, by a per-day cap other classes use up or by the rules of the only rooms
+    // it may have.
+    const req = requirements[genes[i].reqIndex];
+    unplaced.push({
+      key: req.key,
+      courseName: req.courseName,
+      hourType: req.hourType,
+      reason: UNPLACED_REASON
+    });
+  }
+  emit('DONE', found.candidates, finalV, finalF, found.stagnation, found.unplaced);
 
   // ── Result ────────────────────────────────────────────────────────────────
 
@@ -2133,19 +1383,15 @@ export function solveTimetable(
     });
   }
 
-  // A construction failure that N0 later resolved is no longer worth reporting; one that stayed
-  // unplaced, and one whose domain was empty from the start, both are.
-  const resolved = new Set(constructionFailures.filter((f) => genes[f.gene].day >= 0).map((f) => f.key));
-
   return {
     assignments,
     objective: finalF,
     violations: finalV,
-    unplaced: unplaced.filter((u) => !resolved.has(u.key)),
+    unplaced,
     conflicts: collectConflicts(),
-    iterations: iteration,
+    iterations: found.candidates,
     elapsedMs: Date.now() - started,
-    history
+    history: found.history
   };
 
   function collectConflicts(): SolverConflict[] {

@@ -17,18 +17,21 @@ struct SearchOptions {
   int64_t timeLimitMs = 30000;
   int threads = 0;             // 0 = one per hardware thread
   uint64_t seed = 20260802;
-  std::string engine = "lahc"; // lahc | sa | dlas | mixed
+  /// `gc-alns` is the search in gc_alns.cpp. The other four — `lahc`, `sa`, `dlas`, `mixed` — are the
+  /// nine-neighbourhood portfolio in search.cpp under different acceptance rules; `mixed` runs `lahc` on
+  /// even workers and `sa` on odd ones. STUDY.md §10 is why the default is what it is.
+  std::string engine = "gc-alns";
 
   // Acceptance
   int lahcLength = 100;
   /// Write the current cost back into the history slot (Burke and Bykov's rule) rather than only
   /// lowering it. See `acceptTest`.
   bool lahcCanonical = false;
-  double hardWeight = 0;       // 0 → max(1e6, surrogate·0.02), scale-free (§5.5)
+  double hardWeight = 0;       // 0 → max(1e6, surrogate·0.02), scale-free (ALGORITHM.md §3.3)
   double saT0Factor = 0.0015;  // T₀ as a fraction of the constructed surrogate
   /// Geometric cooling factor, applied once per 4 096 candidates. The default is the value the
   /// implementation used as a literal before the option was wired up; changing it changes only the
-  /// `sa` and `mixed` engines, and every measurement in STUDY.md is on the default `lahc`.
+  /// `sa` and `mixed` engines, and every measurement in STUDY.md §§2–9 is on `lahc`.
   double saCooling = 0.995;
   int saReheatAfter = 400000;  // moves without a new incumbent before a reheat
 
@@ -154,6 +157,21 @@ struct SearchOptions {
   /// timetable from scratch. 0 disables it. At 30 s it never fires; at an hour it is most of the
   /// algorithm. See `Worker::restartFresh`.
   int64_t restartAfter = 1200000;
+
+  // GC-ALNS (`engine = "gc-alns"`, src/core/gc_alns.cpp, ALGORITHM.md §8). Everything above that is
+  // not named here — the acceptance history, the kicks, the restarts, the pool — belongs to the
+  // portfolio and is not read by it; `koptK`, `hotShare`, `hotRefresh`, `useKopt`, `useRepack` and the
+  // room-scan limits are shared.
+  double gcT0 = 3e-3;       ///< starting temperature, as a fraction of the constructed surrogate
+  double gcCooling = 3e-5;  ///< final temperature over starting temperature; reached at the deadline
+  int gcRuinMin = 3;        ///< smallest ruin, in classes
+  double gcRuinScale = 0.55; ///< largest ruin is this × √(movable classes)
+  bool gcPricing = true;    ///< price an idle bell at the squared objective's current slope
+  bool gcPriceMixed = true; ///< and price a day that would become mixed online/in-room the same way
+  bool gcShift = true;      ///< the block shift with repair
+  bool gcDayClosure = true; ///< the one-day closure among the ruin selectors
+  double gcTwoDay = 0.5;    ///< share of ruins that take the two-day closure
+  double gcRescue = 0.05;   ///< share of ruins aimed at an unplaced class while there is one
 
   // Room scanning
   int roomSample = 96;

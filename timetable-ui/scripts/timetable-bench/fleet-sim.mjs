@@ -3,19 +3,28 @@
  * done/fail messages, for fleets of 1..4. Transcribed from faculty-timetable-list.ts — it tests
  * the logic, not the component, which is the most a headless sandbox can check.
  */
+/** `compareOutcomes`: classes with no place, then violations, then f. */
+const compare = (a, b) => a.un - b.un || a.hard - b.hard || a.obj - b.obj;
+
 function makeRun(fleetSize) {
   const st = { fleetSize, finished: [], failures: 0, busy: true, solved: null, error: null };
   const finishIfIdle = () => {
     if (st.finished.length + st.failures < st.fleetSize) return;
     if (!st.finished.length) return;
     let best = st.finished[0];
-    for (const r of st.finished) if (r.hard < best.hard || (r.hard === best.hard && r.obj < best.obj)) best = r;
+    for (const r of st.finished) if (compare(r, best) < 0) best = r;
     if (!st.busy) return;
     st.busy = false; st.solved = best;
   };
   return {
     st,
-    done: (r) => { if (!st.busy) return; st.finished.push(r); finishIfIdle(); },
+    done: (r) => {
+      if (!st.busy) return;
+      // A complete timetable with f = 0 cannot be beaten, so it ends the run by itself.
+      if (r.obj === 0 && r.un === 0) { st.busy = false; st.solved = r; return; }
+      st.finished.push(r);
+      finishIfIdle();
+    },
     fail: () => {
       if (!st.busy) return;
       st.failures++;
@@ -39,7 +48,14 @@ for (let k = 1; k <= 4; k++) {
     const results = [];
     for (const e of seq) {
       if (e === k) run.fail();
-      else { const r = { hard: e % 2, obj: 100 - e }; results.push(r); run.done(r); }
+      // The first worker's answer is the perfect one, so every sequence containing it ends there.
+      // The last worker drops a class, which makes its f the lowest of the imperfect ones and must lose.
+      else {
+        const r = e === 0 ? { un: 0, hard: 0, obj: 0 }
+          : { un: k > 1 && e === k - 1 ? 1 : 0, hard: e % 2, obj: 100 - e };
+        if (run.st.busy) results.push(r);
+        run.done(r);
+      }
     }
     checked++;
     const anyDone = results.length > 0;
@@ -50,7 +66,7 @@ for (let k = 1; k <= 4; k++) {
     if (!!st.solved === !!st.error) { console.log('AMBIGUOUS', k, seq, st.solved, st.error); bad++; continue; }
     if (anyDone) {
       let best = results[0];
-      for (const r of results) if (r.hard < best.hard || (r.hard === best.hard && r.obj < best.obj)) best = r;
+      for (const r of results) if (compare(r, best) < 0) best = r;
       if (st.solved !== best) { console.log('NOT BEST', k, seq); bad++; }
     } else if (!st.error) { console.log('NO ERROR ON ALL-FAIL', k, seq); bad++; }
   }
