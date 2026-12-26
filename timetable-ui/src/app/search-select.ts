@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, computed, forwardRef, inject, input, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, forwardRef, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 
 export type Option = { id: string; label: string };
@@ -32,6 +32,7 @@ export type Option = { id: string; label: string };
       }
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => SearchSelect), multi: true }]
 })
 export class SearchSelect implements ControlValueAccessor {

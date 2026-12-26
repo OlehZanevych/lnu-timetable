@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SearchSelect } from './search-select';
 import { SEMESTER_PARITY_OPTIONS } from './entities';
@@ -179,6 +179,7 @@ export interface RenderedProperty {
 @Component({
   selector: 'app-global-properties-page',
   templateUrl: './global-properties-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, SearchSelect, NoAccessCard]
 })
 export class GlobalPropertiesPage implements OnInit {

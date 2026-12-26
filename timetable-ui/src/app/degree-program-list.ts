@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
@@ -19,6 +19,7 @@ interface DegreeProgram {
 @Component({
   selector: 'app-degree-program-list',
   templateUrl: './degree-program-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect]
 })
 export class DegreeProgramList implements OnInit, OnChanges {

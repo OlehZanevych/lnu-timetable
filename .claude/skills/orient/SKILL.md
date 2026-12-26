@@ -18,10 +18,10 @@ A timetabling system for Ivan Franko National University of Lviv (LNU) — a dis
 Two halves in one repository, deployed as a single jar, plus a desktop application that talks to
 them over the same GraphQL API and ships separately.
 
-**`timetable/`** — Spring Boot 4.0.6, Java 25, WebFlux, Spring for GraphQL, R2DBC, PostgreSQL 15+
+**`timetable/`** — Spring Boot 4.2.1, Java 25, WebFlux, Spring for GraphQL, R2DBC, PostgreSQL 15+
 (built with ICU, for the `ukrainian` collation).
 
-**`timetable-ui/`** — Angular 21, standalone components, signals, **zoneless**. Every style is
+**`timetable-ui/`** — Angular 22, standalone components, signals, **zoneless**. Every style is
 global and lives in `src/styles.css`.
 
 **`timetable-generator/`** — Qt 6 and C++20. The browser solver's search method (GC-ALNS, in both

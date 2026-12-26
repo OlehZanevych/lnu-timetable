@@ -1059,7 +1059,7 @@
 
       <p class="confirm-text">
         Ви впевнені, що хочете видалити дисципліну<br>
-        <strong>{{ courseLabel(c?.name, c?.tags, c?.semester) }}</strong>?<br>
+        <strong>{{ courseLabel($safeNavigationMigration(c?.name), $safeNavigationMigration(c?.tags), $safeNavigationMigration(c?.semester)) }}</strong>?<br>
         <span class="muted">Цю дію неможливо скасувати.</span>
       </p>
 

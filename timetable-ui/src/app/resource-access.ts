@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
@@ -38,6 +38,7 @@ export interface ResourceGrant {
   selector: 'app-resource-access',
   standalone: true,
   imports: [FormsModule, SearchSelect],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './resource-access.html'
 })
 export class ResourceAccessPanel implements OnChanges {

@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
@@ -75,6 +75,7 @@ interface CombinedItem {
 @Component({
   selector: 'app-combined-working-curriculum-item-list',
   templateUrl: './combined-working-curriculum-item-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink]
 })
 export class CombinedWorkingCurriculumItemList implements OnInit, OnChanges {

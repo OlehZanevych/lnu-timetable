@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
@@ -185,6 +185,7 @@ const HOUR_TYPE_ORDER = ['LECTURE', 'PRACTICAL', 'LAB', 'CONSULTATION', 'ASSESSM
 @Component({
   selector: 'app-lecturer-workload-list',
   templateUrl: './lecturer-workload-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, MultiSelect, SearchSelect]
 })
 export class LecturerWorkloadList implements OnInit, OnChanges {

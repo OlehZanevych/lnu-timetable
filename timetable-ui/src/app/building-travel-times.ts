@@ -1,4 +1,4 @@
-import { Component, OnInit, WritableSignal, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, WritableSignal, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { forkJoin, map, of } from 'rxjs';
@@ -52,6 +52,7 @@ interface Cell {
 @Component({
   selector: 'app-building-travel-times',
   templateUrl: './building-travel-times.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, NoAccessCard]
 })
 export class BuildingTravelTimesPage implements OnInit {

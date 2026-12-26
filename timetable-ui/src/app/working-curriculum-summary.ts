@@ -1,4 +1,4 @@
-import { Component, Input } from '@angular/core';
+import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { fmtNumber } from './curriculum-plan';
 import { WorkingCurriculumPlan } from './working-curriculum-plan';
 
@@ -13,6 +13,7 @@ import { WorkingCurriculumPlan } from './working-curriculum-plan';
  */
 @Component({
   selector: 'app-working-curriculum-summary',
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './working-curriculum-summary.html'
 })
 export class WorkingCurriculumSummary {

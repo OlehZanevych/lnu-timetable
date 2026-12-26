@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
@@ -16,6 +16,7 @@ interface Department {
 @Component({
   selector: 'app-department-list',
   templateUrl: './department-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink]
 })
 export class DepartmentList implements OnInit, OnChanges {

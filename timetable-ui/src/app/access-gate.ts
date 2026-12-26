@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { AuthService } from './auth.service';
 import { AccessNeed, describeNeed } from './access-need';
@@ -15,6 +15,7 @@ import { AccessNeed, describeNeed } from './access-need';
 @Component({
   selector: 'app-no-access',
   imports: [RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="card no-access">
       <h3>Немає доступу</h3>
@@ -53,6 +54,7 @@ export class NoAccessCard {
 @Component({
   selector: 'app-access-gate',
   imports: [NoAccessCard],
+  changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @switch (state()) {
       @case ('allowed') { <ng-content /> }

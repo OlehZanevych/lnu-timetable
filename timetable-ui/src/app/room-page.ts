@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
@@ -39,6 +39,7 @@ interface RoomInfo {
 @Component({
   selector: 'app-room-page',
   templateUrl: './room-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink, FormsModule, SearchSelect, TimetableView]
 })
 export class RoomDetailPage implements OnInit {

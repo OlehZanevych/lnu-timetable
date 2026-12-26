@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, WritableSignal, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, WritableSignal, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { forkJoin } from 'rxjs';
 import { GraphqlService } from './graphql.service';
@@ -98,6 +98,7 @@ interface Violation { message: string; keys: string[] }
 @Component({
   selector: 'app-lecturer-constraint-list',
   templateUrl: './lecturer-constraint-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, DepartmentWorkloadSummary]
 })
 export class LecturerConstraintList implements OnInit, OnChanges {

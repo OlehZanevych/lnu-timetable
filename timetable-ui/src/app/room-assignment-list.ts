@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GqlVars, GraphqlService } from './graphql.service';
@@ -183,6 +183,7 @@ interface CardForm {
   selector: 'app-room-assignment-list',
   standalone: true,
   imports: [FormsModule, RouterLink, SearchSelect, MultiSelect],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './room-assignment-list.html'
 })
 export class RoomAssignmentList implements OnInit, OnChanges {

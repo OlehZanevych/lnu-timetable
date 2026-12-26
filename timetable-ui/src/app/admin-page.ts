@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
@@ -39,6 +39,7 @@ interface AdminGroup {
   selector: 'app-admin-page',
   standalone: true,
   imports: [FormsModule, RouterLink, SearchSelect, ResourceAccessPanel],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './admin-page.html'
 })
 export class AdminPage implements OnInit {

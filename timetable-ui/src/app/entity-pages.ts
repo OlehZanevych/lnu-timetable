@@ -1,4 +1,4 @@
-import { Component, Type } from '@angular/core';
+import { Component, Type, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { BaseEntity } from './base-entity';
@@ -15,22 +15,22 @@ const IMPORTS = [FormsModule, RouterLink, SearchSelect, MultiSelect, DeptFaculty
 const meta = (name: string): EntityMeta => ENTITIES.find((e) => e.name === name)!;
 const TPL = './entity-page.html';
 
-@Component({ selector: 'app-academic-degree', templateUrl: TPL, imports: IMPORTS }) export class AcademicDegreePage extends BaseEntity { meta = meta('AcademicDegree'); }
-@Component({ selector: 'app-building', templateUrl: TPL, imports: IMPORTS }) export class BuildingPage extends BaseEntity { meta = meta('Building'); }
-@Component({ selector: 'app-faculty', templateUrl: TPL, imports: IMPORTS }) export class FacultyPage extends BaseEntity { meta = meta('Faculty'); }
-@Component({ selector: 'app-department', templateUrl: TPL, imports: IMPORTS }) export class DepartmentPage extends BaseEntity { meta = meta('Department'); }
-@Component({ selector: 'app-degree-program', templateUrl: TPL, imports: IMPORTS }) export class DegreeProgramPage extends BaseEntity { meta = meta('DegreeProgram'); }
-@Component({ selector: 'app-course', templateUrl: TPL, imports: IMPORTS }) export class CoursePage extends BaseEntity { meta = meta('Course'); }
-@Component({ selector: 'app-lecturer', templateUrl: TPL, imports: IMPORTS }) export class LecturerPage extends BaseEntity { meta = meta('Lecturer'); }
-@Component({ selector: 'app-student', templateUrl: TPL, imports: IMPORTS }) export class StudentPage extends BaseEntity { meta = meta('Student'); }
-@Component({ selector: 'app-academic-group', templateUrl: TPL, imports: IMPORTS }) export class AcademicGroupPage extends BaseEntity { meta = meta('AcademicGroup'); }
-@Component({ selector: 'app-combined-group', templateUrl: TPL, imports: IMPORTS }) export class CombinedGroupPage extends BaseEntity { meta = meta('CombinedGroup'); }
-@Component({ selector: 'app-room', templateUrl: TPL, imports: IMPORTS }) export class RoomPage extends BaseEntity { meta = meta('Room'); }
-@Component({ selector: 'app-room-group', templateUrl: TPL, imports: IMPORTS }) export class RoomGroupPage extends BaseEntity { meta = meta('RoomGroup'); }
-@Component({ selector: 'app-abstract-room', templateUrl: TPL, imports: IMPORTS }) export class AbstractRoomPage extends BaseEntity { meta = meta('AbstractRoom'); }
-@Component({ selector: 'app-class-start-time-set', templateUrl: TPL, imports: IMPORTS }) export class ClassStartTimeSetPage extends BaseEntity { meta = meta('ClassStartTimeSet'); }
-@Component({ selector: 'app-class-start-time', templateUrl: TPL, imports: IMPORTS }) export class ClassStartTimePage extends BaseEntity { meta = meta('ClassStartTime'); }
-@Component({ selector: 'app-timetable-entry', templateUrl: TPL, imports: IMPORTS }) export class TimetableEntryPage extends BaseEntity { meta = meta('TimetableEntry'); }
+@Component({ selector: 'app-academic-degree', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class AcademicDegreePage extends BaseEntity { meta = meta('AcademicDegree'); }
+@Component({ selector: 'app-building', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class BuildingPage extends BaseEntity { meta = meta('Building'); }
+@Component({ selector: 'app-faculty', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class FacultyPage extends BaseEntity { meta = meta('Faculty'); }
+@Component({ selector: 'app-department', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class DepartmentPage extends BaseEntity { meta = meta('Department'); }
+@Component({ selector: 'app-degree-program', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class DegreeProgramPage extends BaseEntity { meta = meta('DegreeProgram'); }
+@Component({ selector: 'app-course', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class CoursePage extends BaseEntity { meta = meta('Course'); }
+@Component({ selector: 'app-lecturer', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class LecturerPage extends BaseEntity { meta = meta('Lecturer'); }
+@Component({ selector: 'app-student', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class StudentPage extends BaseEntity { meta = meta('Student'); }
+@Component({ selector: 'app-academic-group', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class AcademicGroupPage extends BaseEntity { meta = meta('AcademicGroup'); }
+@Component({ selector: 'app-combined-group', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class CombinedGroupPage extends BaseEntity { meta = meta('CombinedGroup'); }
+@Component({ selector: 'app-room', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class RoomPage extends BaseEntity { meta = meta('Room'); }
+@Component({ selector: 'app-room-group', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class RoomGroupPage extends BaseEntity { meta = meta('RoomGroup'); }
+@Component({ selector: 'app-abstract-room', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class AbstractRoomPage extends BaseEntity { meta = meta('AbstractRoom'); }
+@Component({ selector: 'app-class-start-time-set', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class ClassStartTimeSetPage extends BaseEntity { meta = meta('ClassStartTimeSet'); }
+@Component({ selector: 'app-class-start-time', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class ClassStartTimePage extends BaseEntity { meta = meta('ClassStartTime'); }
+@Component({ selector: 'app-timetable-entry', templateUrl: TPL, changeDetection: ChangeDetectionStrategy.Eager, imports: IMPORTS }) export class TimetableEntryPage extends BaseEntity { meta = meta('TimetableEntry'); }
 
 /**
  * single key -> component, used to generate routes.

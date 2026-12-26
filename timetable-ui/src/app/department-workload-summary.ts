@@ -1,5 +1,6 @@
 import {
-  Component, EventEmitter, Input, OnChanges, OnInit, Output, computed, inject, signal
+  Component, EventEmitter, Input, OnChanges, OnInit, Output, computed, inject, signal,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -30,6 +31,7 @@ type SortKey = 'name' | 'total' | 'half1' | 'half2' | 'deviation';
 @Component({
   selector: 'app-department-workload-summary',
   templateUrl: './department-workload-summary.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink]
 })
 export class DepartmentWorkloadSummary implements OnInit, OnChanges {

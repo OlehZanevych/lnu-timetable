@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountLinkCheck, AccountLinkKind, AuthService } from './auth.service';
@@ -27,6 +27,7 @@ import { AccountLinkCheck, AccountLinkKind, AuthService } from './auth.service';
   selector: 'app-account-link-page',
   standalone: true,
   imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './account-link-page.html'
 })
 export class AccountLinkPage {
