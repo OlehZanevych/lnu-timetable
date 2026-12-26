@@ -229,7 +229,8 @@ and the logrotate config, and deliberately leaves `/etc/lnu-timetable/service.en
 
 ## Prerequisites on the host
 
-JDK 25 and Maven (the update job builds on the machine it deploys to), Node.js 20+, PostgreSQL
+JDK 25 and Maven (the update job builds on the machine it deploys to), Node.js 22.22.3+, 24.15+ or 26+ (what
+Angular 22 accepts), PostgreSQL
 reachable with the credentials you give the installer, and the schema already created — `schema.sql`
 and `data.sql` are still applied by hand, exactly as the root README's *Known limitations* says.
 Nothing here creates a database.

@@ -1,5 +1,6 @@
 import {
-  Component, Input, OnChanges, OnInit, SimpleChanges, computed, inject, signal
+  Component, Input, OnChanges, OnInit, SimpleChanges, computed, inject, signal,
+  ChangeDetectionStrategy
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -49,6 +50,7 @@ interface Compliance {
 @Component({
   selector: 'app-lecturer-workload-detail',
   templateUrl: './lecturer-workload-detail.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect]
 })
 export class LecturerWorkloadDetail implements OnInit, OnChanges {

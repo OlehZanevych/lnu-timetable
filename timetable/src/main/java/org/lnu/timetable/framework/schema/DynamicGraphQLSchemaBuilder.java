@@ -255,7 +255,7 @@ public class DynamicGraphQLSchemaBuilder {
             GraphQLObjectType mutationType,
             GraphQLCodeRegistry codeRegistry) {
 
-        Set<GraphQLType> additionalTypes = new LinkedHashSet<>();
+        Set<GraphQLNamedType> additionalTypes = new LinkedHashSet<>();
         additionalTypes.addAll(builtTypes.values());
         additionalTypes.addAll(builtInputTypes.values());
         additionalTypes.addAll(builtEnumTypes.values());

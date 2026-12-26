@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
 import { GlobalPropertiesService } from './global-properties.service';
@@ -41,6 +41,7 @@ interface SemesterRow {
 @Component({
   selector: 'app-degree-program-semester-list',
   templateUrl: './degree-program-semester-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule]
 })
 export class DegreeProgramSemesterList implements OnInit, OnChanges {

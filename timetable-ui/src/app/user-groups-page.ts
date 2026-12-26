@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
@@ -26,6 +26,7 @@ interface ManageableGroup {
 @Component({
   selector: 'app-user-groups-page',
   templateUrl: './user-groups-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink]
 })
 export class UserGroupsPage {

@@ -1,4 +1,4 @@
-import { Component, DestroyRef, ElementRef, computed, forwardRef, inject, input, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, forwardRef, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { Option } from './search-select';
 
@@ -57,6 +57,7 @@ import { Option } from './search-select';
     .ms-list li:hover { background: #eef2f9; }
     .ms-list li.sel { background: #f3f7fd; }
   `],
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => MultiSelect), multi: true }]
 })
 export class MultiSelect implements ControlValueAccessor {

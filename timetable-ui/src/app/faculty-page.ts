@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
@@ -101,6 +101,7 @@ const SECTION_KEYS: FacultySection[] = SECTIONS.map((s) => s.key);
 @Component({
   selector: 'app-faculty-page',
   templateUrl: './faculty-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
     RouterLink, FormsModule, SearchSelect,
     DepartmentList, DegreeProgramList, AcademicGroupList, RoomAssignmentList, FacultyTimetableList,

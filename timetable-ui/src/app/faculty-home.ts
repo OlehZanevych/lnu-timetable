@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
@@ -19,6 +19,7 @@ interface Faculty {
 @Component({
   selector: 'app-faculty-home',
   templateUrl: './faculty-home.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink, FormsModule, SearchSelect]
 })
 export class FacultyHome {

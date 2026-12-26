@@ -1,4 +1,4 @@
-import { Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GqlVars, GraphqlService } from './graphql.service';
@@ -205,6 +205,7 @@ interface DeliveryRow {
 @Component({
   selector: 'app-course-page',
   templateUrl: './course-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink, FormsModule, SearchSelect, MultiSelect]
 })
 export class CourseDetailPage implements OnInit {

@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GqlVars, GraphqlService } from './graphql.service';
@@ -81,6 +81,7 @@ const toPlanItem = (item: CurriculumItem): PlanItemInput => {
 @Component({
   selector: 'app-curriculum-item-list',
   templateUrl: './curriculum-item-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect, CurriculumSummary]
 })
 export class CurriculumItemList implements OnInit, OnChanges {

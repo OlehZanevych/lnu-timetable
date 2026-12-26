@@ -1,4 +1,4 @@
-import { Component, computed, forwardRef, input, signal } from '@angular/core';
+import { Component, computed, forwardRef, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -35,6 +35,7 @@ const range = (from: number, to: number, step: number): string[] => {
       </select>
     </div>
   `,
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => TimeSelect), multi: true }]
 })
 export class TimeSelect implements ControlValueAccessor {

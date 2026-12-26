@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
@@ -63,6 +63,7 @@ const MAX_TTL_MINUTES = 30 * 24 * 60;
 @Component({
   selector: 'app-user-group-page',
   templateUrl: './user-group-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink]
 })
 export class UserGroupPage {

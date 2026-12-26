@@ -8,7 +8,7 @@ The schema, optimized SQL handlers, and N+1-safe batched relation loading are al
 at startup.
 
 - `groupId` `org.lnu`, `artifactId` `timetable`, root package `org.lnu.timetable`
-- Spring Boot 4.0.6, Java 25, WebFlux, Spring for GraphQL, R2DBC (PostgreSQL)
+- Spring Boot 4.2.1, Java 25, WebFlux, Spring for GraphQL, R2DBC (PostgreSQL)
 - JWT authentication + entity-scoped, cascading "modify" permissions for users/groups — see
   [Authentication & authorization](#authentication--authorization)
 

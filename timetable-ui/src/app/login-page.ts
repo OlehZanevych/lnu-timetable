@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AuthService, SESSION_END_MESSAGES } from './auth.service';
@@ -7,6 +7,7 @@ import { AuthService, SESSION_END_MESSAGES } from './auth.service';
   selector: 'app-login-page',
   standalone: true,
   imports: [FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './login-page.html'
 })
 export class LoginPage {

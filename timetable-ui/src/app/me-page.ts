@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
@@ -101,6 +101,7 @@ const WHOLE_YEAR = '';
 @Component({
   selector: 'app-me-page',
   templateUrl: './me-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect, TimetableView]
 })
 export class MyDeskPage implements OnInit {

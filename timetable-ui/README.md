@@ -1,11 +1,11 @@
 # Timetable UI
 
-An **Angular 21** front-end for the [Timetable GraphQL Service](../timetable). It lets deanery
+An **Angular 22** front-end for the [Timetable GraphQL Service](../timetable). It lets deanery
 staff enter all the data needed to generate a university course timetable, and displays the
 resulting schedule as a weekly grid. Styled after
 [lnu.edu.ua](https://lnu.edu.ua/structure/faculties/) (navy + gold, serif headings).
 
-- Angular 21 (standalone components, **signals**, **zoneless** change detection, new `@if`/`@for`/`@switch` control flow)
+- Angular 22 (standalone components, **signals**, **zoneless** change detection, new `@if`/`@for`/`@switch` control flow)
 - Automatic lecturer-workload generation runs **in the browser** — see
   [WORKLOAD-GENERATION.md](./WORKLOAD-GENERATION.md) for the algorithm in full
 - Automatic **timetable** generation runs in the browser too, in a portfolio of Web Workers — a UCTP
@@ -19,7 +19,7 @@ resulting schedule as a weekly grid. Styled after
 
 ## Requirements
 
-- Node.js 20+ (developed on Node 24, npm 11.6.1)
+- Node.js 22.22.3+, 24.15+ or 26+ — the range Angular 22 accepts (developed on Node 24, npm 11.6.1)
 - The GraphQL service running on `http://localhost:8080` (see `../timetable`)
 
 ---
@@ -27,7 +27,7 @@ resulting schedule as a weekly grid. Styled after
 ## Run
 
 ```bash
-npm install        # first time only
+npm install        # first time, and whenever package.json has changed
 npm start          # ng serve on http://localhost:4200
 ```
 
@@ -115,7 +115,7 @@ different purposes:
 Both talk to the same backend through the same `GraphqlService`; which one a given screen uses
 just depends on whether it needed a bespoke layout.
 
-> **The app is zoneless** (Angular 21's default — there is no `zone.js` dependency and no
+> **The app is zoneless** (Angular's default since 21 — there is no `zone.js` dependency and no
 > `provideZonelessChangeDetection()` call needed). Change detection is driven by signal reads and
 > by template event bindings, *not* by monkey-patched async APIs. In practice that means a
 > component holding editable state in a plain mutable object may not re-render when that object is
@@ -123,6 +123,12 @@ just depends on whether it needed a bespoke layout.
 > control-value-accessor's own event binding marks the view dirty; anything holding a *tree* of
 > editable rows should make each editable value its own `WritableSignal` and replace arrays
 > immutably. `CurriculumEditor` is the worked example of that pattern.
+>
+> **Every component declares `changeDetection: ChangeDetectionStrategy.Eager`.** Angular 22 made
+> `OnPush` the default and renamed the old behaviour `Eager`; the upgrade's migration wrote it out on
+> all of them, so that they behave as they did under 21. A new component without that line is
+> `OnPush`, which suits one whose state is all signals. For the same reason `app.config.ts` asks for
+> `withXhr()`: 22 would otherwise send requests through `fetch`.
 >
 > The same rule bites in `computed()`, and more quietly: a computed only re-runs when a **signal**
 > it read changes, so reading a plain field inside one memoises that field's first value forever,

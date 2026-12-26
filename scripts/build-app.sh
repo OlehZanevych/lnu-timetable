@@ -12,7 +12,7 @@
 #   scripts/build-app.sh --skip-tests    # skip SchemaBuildTest
 #   scripts/build-app.sh --skip-ui       # package the frontend already in static/, do not rebuild it
 #
-# Requires JDK 25 and Maven (plus Node.js 20+ unless --skip-ui). If JAVA_HOME is unset, the script
+# Requires JDK 25 and Maven (plus Node.js 22.22.3+, 24.15+ or 26+ unless --skip-ui). If JAVA_HOME is unset, the script
 # asks /usr/libexec/java_home for a JDK 25 on macOS.
 
 set -euo pipefail

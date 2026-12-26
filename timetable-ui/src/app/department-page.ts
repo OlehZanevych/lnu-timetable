@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
@@ -42,6 +42,7 @@ interface Department {
 @Component({
   selector: 'app-department-page',
   templateUrl: './department-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink, FormsModule, LecturerPage, LecturerConstraintList, TimetableConstraintList,
             LecturerWorkloadList, DepartmentWorkloadSummary, LecturerWorkloadDetail,
             CombinedWorkingCurriculumItemList, TimetableView, ResourceAccessPanel, AccessGate]

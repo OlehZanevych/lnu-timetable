@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
@@ -70,6 +70,7 @@ const SECTION_KEYS: SpecSection[] = SECTIONS.map((s) => s.key);
 @Component({
   selector: 'app-degree-program-page',
   templateUrl: './degree-program-page.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink, FormsModule, CurriculumEditor, CurriculumItemList, WorkingCurriculumList,
             WorkingCurriculumView, AcademicGroupList, DegreeProgramSemesterList, SearchSelect, AccessGate]
 })

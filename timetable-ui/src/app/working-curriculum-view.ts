@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GraphqlService } from './graphql.service';
@@ -33,6 +33,7 @@ import { courseTagNames } from './course-label';
 @Component({
   selector: 'app-working-curriculum-view',
   templateUrl: './working-curriculum-view.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect, WorkingCurriculumSummary]
 })
 export class WorkingCurriculumView implements OnInit, OnChanges {

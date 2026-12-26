@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GqlVars, GraphqlService } from './graphql.service';
@@ -40,6 +40,7 @@ export interface TimetableReportContext {
 @Component({
   selector: 'app-timetable-view',
   templateUrl: './timetable-view.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect]
 })
 export class TimetableView implements OnInit, OnChanges {

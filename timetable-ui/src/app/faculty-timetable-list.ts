@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnDestroy, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -278,6 +278,7 @@ const EXTERNAL_ENTRY_SELECTION = `nodes {
 @Component({
   selector: 'app-faculty-timetable-list',
   templateUrl: './faculty-timetable-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect]
 })
 export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {

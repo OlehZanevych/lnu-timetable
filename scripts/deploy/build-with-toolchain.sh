@@ -123,7 +123,6 @@ if (( ${#MISSING[@]} > 0 )); then
 fi
 
 JAVA_MAJOR="$(java -version 2>&1 | grep -Eo 'version "[0-9]+' | head -n1 | grep -Eo '[0-9]+' || true)"
-NODE_MAJOR="$(node -v 2>/dev/null | grep -Eo '[0-9]+' | head -n1 || true)"
 
 # build-app.sh asks /usr/libexec/java_home when JAVA_HOME is unset, which exists only on macOS. On
 # Linux, derive it from the java on PATH — both so Maven gets an explicit toolchain, and so that
@@ -142,7 +141,10 @@ if [[ "$CHECK_ONLY" == true ]]; then
     echo "  mvn   $(mvn -v 2>/dev/null | head -n1 | cut -d' ' -f1-3)  ($(command -v mvn))"
     echo "  java  ${JAVA_MAJOR:-unknown}  ($(command -v java))  JAVA_HOME=${JAVA_HOME:-<unset>}"
     (( ${#SOURCES[@]} > 0 )) && echo "  via   ${SOURCES[*]}"
-    [[ "${NODE_MAJOR:-0}" -ge 20 ]] || { echo "  WARNING: build-ui.sh needs Node 20+" >&2; exit 1; }
+    # The range Angular 22 declares in its "engines": ^22.22.3 || ^24.15.0 || >=26.0.0.
+    node -e 'const [a, b, c] = process.versions.node.split(".").map(Number);
+        process.exit(a >= 26 || (a === 24 && b >= 15) || (a === 22 && (b > 22 || (b === 22 && c >= 3))) ? 0 : 1)' \
+        || { echo "  WARNING: build-ui.sh needs Node 22.22.3+, 24.15+ or 26+" >&2; exit 1; }
     [[ "${JAVA_MAJOR:-0}" -ge 25 ]] || { echo "  WARNING: build-app.sh needs JDK 25" >&2; exit 1; }
     exit 0
 fi

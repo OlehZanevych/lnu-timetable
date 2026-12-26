@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, WritableSignal, computed, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, WritableSignal, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { GqlVars, GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
@@ -172,6 +172,7 @@ const TYPES = Object.keys(TYPE_LABELS) as ConstraintType[];
 @Component({
   selector: 'app-timetable-constraint-list',
   templateUrl: './timetable-constraint-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, TimeSelect]
 })
 export class TimetableConstraintList implements OnInit, OnChanges {

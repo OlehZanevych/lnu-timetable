@@ -1,4 +1,4 @@
-import { Component, Input, OnChanges, OnInit, inject, signal } from '@angular/core';
+import { Component, Input, OnChanges, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GqlVars, GraphqlService } from './graphql.service';
@@ -18,6 +18,7 @@ interface AcademicGroup {
 @Component({
   selector: 'app-academic-group-list',
   templateUrl: './academic-group-list.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   imports: [FormsModule, RouterLink, SearchSelect]
 })
 export class AcademicGroupList implements OnInit, OnChanges {

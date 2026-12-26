@@ -9,7 +9,7 @@ It is three projects in one repository, talking to each other over GraphQL:
 | | | |
 |---|---|---|
 | [**`timetable/`**](./timetable/README.md) | the service | Spring Boot 4 · Java 25 · WebFlux · Spring for GraphQL · R2DBC / PostgreSQL |
-| [**`timetable-ui/`**](./timetable-ui/README.md) | the web client | Angular 21 · standalone components · signals · zoneless |
+| [**`timetable-ui/`**](./timetable-ui/README.md) | the web client | Angular 22 · standalone components · signals · zoneless |
 | [**`timetable-generator/`**](./timetable-generator/README.md) | the desktop generator | Qt 6 · C++20 · nothing below the GUI but a compiler |
 
 Each has a README of its own, and each is worth reading before touching that part — they are the
@@ -116,7 +116,8 @@ faculty sheet — because an approval block on a sheet nobody approves is a clai
 
 ## Quick start
 
-You need **PostgreSQL** (v15+, built with ICU), **JDK 25**, **Maven**, and **Node 20+**.
+You need **PostgreSQL** (v15+, built with ICU), **JDK 25**, **Maven**, and **Node 22.22.3+, 24.15+ or 26+**
+(Angular 22 refuses anything older).
 
 ```bash
 # 1. database

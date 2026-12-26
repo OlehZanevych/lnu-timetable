@@ -1,4 +1,4 @@
-import { Component, computed, effect, forwardRef, input, signal } from '@angular/core';
+import { Component, computed, effect, forwardRef, input, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { Option, SearchSelect } from './search-select';
 
@@ -35,6 +35,7 @@ export type DeptOption = Option & { facultyId?: string };
     .dfs-parent-label { font-size: 0.8rem; color: var(--text-muted, #888); white-space: nowrap; }
     .dfs-parent-row app-search-select { flex: 1; }
   `],
+  changeDetection: ChangeDetectionStrategy.Eager,
   providers: [{ provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => DeptFacultySelect), multi: true }]
 })
 export class DeptFacultySelect implements ControlValueAccessor {
