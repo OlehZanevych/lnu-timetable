@@ -1,7 +1,7 @@
 <div class="page-header">
   <div>
     <h2>Редагування робочих навчальних планів</h2>
-    <p class="muted">{{ items().length }} позицій навчального плану</p>
+    <p class="muted">{{ items().length | count: 'позиція' : 'позиції' : 'позицій' }} навчального плану</p>
   </div>
 </div>
 
@@ -14,7 +14,24 @@
     note="Показники охоплюють усі курси освітньої програми. Документ формується на вкладці «Робочі навчальні плани»." />
 }
 
-@for (item of items(); track item.id) {
+@if (items().length > 5) {
+  <div class="ce-toolbar">
+    <label class="ce-search">
+      <span>Пошук</span>
+      <input type="text" [ngModel]="search()" (ngModelChange)="search.set($event)" name="wcSearch"
+             placeholder="дисципліна, кафедра або група&hellip;" />
+    </label>
+    <label class="ce-check">
+      <input type="checkbox" [ngModel]="onlyGaps()" (ngModelChange)="onlyGaps.set($event)" name="wcOnlyGaps" />
+      <span>лише де ще не призначено кафедру</span>
+    </label>
+    @if (visibleItems().length !== items().length) {
+      <span class="muted">Знайдено: {{ visibleItems().length }}</span>
+    }
+  </div>
+}
+
+@for (item of itemPortions.drawn(); track item.id) {
   <div class="card wci-item-card">
     <div class="wci-item-header">
       <strong>Семестр {{ item.semester }}</strong>
@@ -86,7 +103,10 @@
     }
   </div>
 } @empty {
-  <p class="muted">Для цієї освітньої програми ще немає позицій навчального плану.</p>
+  <p class="muted">{{ items().length ? 'За цими умовами нічого не знайдено.' : 'Для цієї освітньої програми ще немає позицій навчального плану.' }}</p>
+}
+@if (itemPortions.hasMore()) {
+  <p class="muted" (appWhenVisible)="itemPortions.more()">Завантаження решти&hellip;</p>
 }
 
 <!-- ── Create/Edit modal ── -->

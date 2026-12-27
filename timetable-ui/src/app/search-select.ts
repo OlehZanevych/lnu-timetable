@@ -1,33 +1,46 @@
-import { Component, DestroyRef, ElementRef, computed, forwardRef, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, forwardRef, input, signal } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
+import { DropdownList } from './dropdown';
 
 export type Option = { id: string; label: string };
 
-/** A select2-like dropdown: type to filter options. Works with [(ngModel)]. */
+/**
+ * A select2-like dropdown: type to filter options, or move with the arrows and press Enter. Works with
+ * [(ngModel)].
+ *
+ * The options swallow their own mouse events because the control nearly always sits in a `<label>`,
+ * which answers a click on its contents by focusing the input — and focusing is what opens the list,
+ * so it would come straight back after every choice.
+ */
 @Component({
   selector: 'app-search-select',
   template: `
-    <div class="ss" [class.open]="open()">
+    <div class="ss" [class.open]="list.open()">
       <div class="ss-control">
         <input
           class="ss-input"
-          [value]="open() ? search() : display()"
-          [placeholder]="placeholder()"
-          (input)="onInput($event)"
-          (focus)="open.set(true)"
+          role="combobox" [attr.aria-expanded]="list.open()"
+          [value]="list.open() ? list.search() : display()"
+          [placeholder]="list.open() && display() ? display() : placeholder()"
+          (input)="list.type($event)"
+          (focus)="list.show()"
+          (mousedown)="list.show()"
+          (keydown)="list.key($event, take)"
           autocomplete="off" />
-        @if (value() && !open() && clearable()) {
-          <button type="button" class="ss-clear" (click)="clear($event)">✕</button>
+        @if (value() && !list.open() && clearable()) {
+          <button type="button" class="ss-clear" aria-label="Очистити" (click)="clear($event)">✕</button>
         }
         <span class="ss-arrow">▾</span>
       </div>
-      @if (open()) {
+      @if (list.open()) {
         <ul class="ss-menu">
-          @for (o of filtered(); track o.id) {
-            <li [class.sel]="o.id === value()" (click)="pick(o)">{{ o.label }}</li>
+          @for (o of list.drawn(); track o.id; let i = $index) {
+            <li [class.sel]="o.id === value()" [class.active]="i === list.active()"
+                (mousedown)="$event.preventDefault()" (click)="$event.preventDefault(); pick(o)">{{ o.label }}</li>
           } @empty {
             <li class="ss-empty">Нічого не знайдено</li>
           }
+          @if (list.hidden()) { <li class="ss-empty">…і ще {{ list.hidden() }}. Уточніть пошук.</li> }
         </ul>
       }
     </div>
@@ -47,53 +60,29 @@ export class SearchSelect implements ControlValueAccessor {
    */
   clearable = input(true);
 
-  private host = inject(ElementRef);
   value = signal('');
-  search = signal('');
-  open = signal(false);
+  readonly list = new DropdownList(this.options, () => this.value());
+  readonly take = (o: Option) => this.pick(o);
 
   private onChange: (v: any) => void = () => {};
   private onTouched: () => void = () => {};
 
-  filtered = computed(() => {
-    const q = this.search().toLowerCase();
-    return this.options().filter((o) => o.label.toLowerCase().includes(q));
-  });
   display = computed(() => this.options().find((o) => o.id === this.value())?.label ?? '');
 
   writeValue(v: any) { this.value.set(v == null ? '' : String(v)); }
   registerOnChange(fn: any) { this.onChange = fn; }
   registerOnTouched(fn: any) { this.onTouched = fn; }
 
-  onInput(e: Event) {
-    this.search.set((e.target as HTMLInputElement).value);
-    this.open.set(true);
-  }
-
   pick(o: Option) {
     this.value.set(o.id);
     this.onChange(o.id);
     this.onTouched();
-    this.search.set('');
-    this.open.set(false);
+    this.list.close();
   }
 
   clear(e: Event) {
     e.stopPropagation();
     this.value.set('');
     this.onChange('');
-  }
-
-  constructor() {
-    // Closes the dropdown on any outside click. Registered on `document` in the CAPTURE phase
-    // (not via @HostListener, which is bubble-phase) so this still fires even when a click is
-    // inside a modal that calls `$event.stopPropagation()` on its content wrapper (a common
-    // pattern in this app to stop backdrop-close clicks from closing the modal) — a bubble-phase
-    // listener would never see that click at all, leaving the dropdown stuck open.
-    const onDocClick = (e: MouseEvent) => {
-      if (!this.host.nativeElement.contains(e.target)) this.open.set(false);
-    };
-    document.addEventListener('click', onDocClick, true);
-    inject(DestroyRef).onDestroy(() => document.removeEventListener('click', onDocClick, true));
   }
 }

@@ -5,7 +5,7 @@
       @if (loading()) {
         Завантаження…
       } @else {
-        {{ cards().length }} занять
+        {{ cards().length | count: 'заняття' : 'заняття' : 'занять' }}
         @if (unassignedCount()) {
           &middot; без призначеного місця: {{ unassignedCount() }}
         } @else if (cards().length) {
@@ -18,22 +18,36 @@
 
 @if (error()) { <p class="error">{{ error() }}</p> }
 
-<div class="section-filter">
-  <label>Семестр</label>
-  <app-search-select [options]="SEMESTER_PARITY_OPTIONS" [clearable]="false"
-                      [ngModel]="selectedSemesterParity()"
-                      (ngModelChange)="onParityChange($event)"
-                      name="raSemesterParity" [ngModelOptions]="{ standalone: true }" />
+<div class="section-filter section-filter-wrap">
+  <input type="search" class="section-filter-search" placeholder="Дисципліна, група, викладач або кафедра"
+         aria-label="Пошук заняття" [ngModel]="search()" (ngModelChange)="onSearch($event)"
+         name="raSearch" [ngModelOptions]="{ standalone: true }" />
+  <div class="filter-pair">
+    <label>Семестр</label>
+    <app-search-select [options]="SEMESTER_PARITY_OPTIONS" [clearable]="false"
+                        [ngModel]="selectedSemesterParity()"
+                        (ngModelChange)="onParityChange($event)"
+                        name="raSemesterParity" [ngModelOptions]="{ standalone: true }" />
+  </div>
 
-  <label>Кафедра</label>
-  <app-search-select [options]="departmentOptions()" [ngModel]="selectedDepartmentId()"
-                      (ngModelChange)="onDepartmentChange($event)" placeholder="Усі кафедри"
-                      name="raDepartment" [ngModelOptions]="{ standalone: true }" />
+  <div class="filter-pair">
+    <label>Кафедра</label>
+    <app-search-select [options]="departmentOptions()" [ngModel]="selectedDepartmentId()"
+                        (ngModelChange)="onDepartmentChange($event)" placeholder="Усі кафедри"
+                        name="raDepartment" [ngModelOptions]="{ standalone: true }" />
+  </div>
 
-  <label>Освітня програма</label>
-  <app-search-select [options]="degreeProgramOptions()" [ngModel]="selectedDegreeProgramId()"
-                      (ngModelChange)="onDegreeProgramChange($event)" placeholder="Усі освітні програми"
-                      name="raDegreeProgram" [ngModelOptions]="{ standalone: true }" />
+  <div class="filter-pair">
+    <label>Освітня програма</label>
+    <app-search-select [options]="degreeProgramOptions()" [ngModel]="selectedDegreeProgramId()"
+                        (ngModelChange)="onDegreeProgramChange($event)" placeholder="Усі освітні програми"
+                        name="raDegreeProgram" [ngModelOptions]="{ standalone: true }" />
+  </div>
+  <div class="ra-status" role="group" aria-label="Які заняття показати">
+    <button type="button" class="ghost" [class.on]="status() === 'ALL'" (click)="onStatus('ALL')">Усі {{ cards().length }}</button>
+    <button type="button" class="ghost" [class.on]="status() === 'NONE'" (click)="onStatus('NONE')">Без місця {{ unassignedCount() }}</button>
+    <button type="button" class="ghost" [class.on]="status() === 'SET'" (click)="onStatus('SET')">З місцем {{ cards().length - unassignedCount() }}</button>
+  </div>
 </div>
 
 <p class="muted ra-hint">
@@ -44,9 +58,54 @@
   аудиторію факультету, і картку позначено червоним.
 </p>
 
-@for (c of cards(); track c.workloadId) {
+@if (canEdit() && visibleCards().length) {
+  <div class="card ra-bulk">
+    <label class="gen-mode">
+      <input type="checkbox" [checked]="allTicked()" (change)="tickAll($any($event.target).checked)" />
+      Вибрати всі знайдені ({{ visibleCards().length }})
+    </label>
+    @if (tickedCards().length; as n) {
+      <div class="ra-mode">
+        <span>Призначити місце для {{ n | count: 'заняття' : 'занять' : 'занять' }}:</span>
+        <label class="gen-mode"><input type="radio" name="raBulkMode" value="ROOMS" [(ngModel)]="bulk.mode" [ngModelOptions]="{ standalone: true }" /> В аудиторії</label>
+        <label class="gen-mode"><input type="radio" name="raBulkMode" value="ABSTRACT" [(ngModel)]="bulk.mode" [ngModelOptions]="{ standalone: true }" /> Абстрактна аудиторія</label>
+        <label class="gen-mode"><input type="radio" name="raBulkMode" value="ONLINE" [(ngModel)]="bulk.mode" [ngModelOptions]="{ standalone: true }" /> Онлайн</label>
+      </div>
+      <div class="tt-block-form">
+        @switch (bulk.mode) {
+          @case ('ROOMS') {
+            <label><span>Аудиторії</span>
+              <app-multi-select [options]="roomOptions()" [(ngModel)]="bulk.roomIds" name="raBulkRooms" [ngModelOptions]="{ standalone: true }" /></label>
+            <label><span>Групи аудиторій</span>
+              <app-multi-select [options]="roomGroupOptions()" [(ngModel)]="bulk.roomGroupIds" name="raBulkGroups" [ngModelOptions]="{ standalone: true }" /></label>
+          }
+          @case ('ABSTRACT') {
+            <label class="ra-field-wide"><span>Абстрактна аудиторія</span>
+              <app-search-select [options]="abstractRoomOptions()" [(ngModel)]="bulk.abstractRoomId" placeholder="&mdash; оберіть місце &mdash;"
+                                 name="raBulkAbstract" [ngModelOptions]="{ standalone: true }" /></label>
+          }
+          @case ('ONLINE') {
+            <label><span>Платформа</span>
+              <app-search-select [options]="PLATFORM_OPTIONS" [(ngModel)]="bulk.onlinePlatform" placeholder="&mdash; не вказано &mdash;"
+                                 name="raBulkPlatform" [ngModelOptions]="{ standalone: true }" /></label>
+          }
+        }
+        <div class="actions">
+          <button type="button" [disabled]="!bulkReady()" (click)="applyBulk()">Застосувати до вибраних</button>
+          <button type="button" class="ghost" (click)="tickAll(false)">Зняти вибір</button>
+        </div>
+      </div>
+    }
+  </div>
+}
+
+@for (c of drawnCards(); track c.workloadId) {
   <div class="card wci-item-card tt-block ra-block" [class.unassigned]="isUnassigned(c)">
     <div class="wci-item-header">
+      @if (canEdit()) {
+        <input type="checkbox" class="ra-tick" [checked]="ticked().has(c.workloadId)" [attr.aria-label]="'Вибрати: ' + c.courseLabel"
+               (change)="tick(c, $any($event.target).checked)" />
+      }
       <strong><a class="ent-link" [routerLink]="['/course', c.courseId]">{{ c.courseLabel }}</a></strong>
       <span class="badge">{{ hourTypeLabel(c.hourType) }}</span>
       <span>Семестр {{ c.semester }}</span>
@@ -157,5 +216,19 @@
       @if (loading()) { Завантаження… }
       @else { Занять за обраними фільтрами немає. }
     </p>
+  </div>
+}
+
+@if (drawnCards().length < visibleCards().length) {
+  <p class="muted" (appWhenVisible)="drawMore()">Показано {{ drawnCards().length }} з {{ visibleCards().length }}&hellip;</p>
+}
+
+@if (changedCards().length; as n) {
+  <div class="save-bar" role="status">
+    <strong>{{ n | count: 'незбережена зміна' : 'незбережені зміни' : 'незбережених змін' }}</strong>
+    <button type="button" [disabled]="!!savingAll()" (click)="saveAll()">
+      {{ savingAll() ? 'Збереження: ' + savingAll() : 'Зберегти всі' }}
+    </button>
+    <button type="button" class="ghost" [disabled]="!!savingAll()" (click)="revertAll()">Скасувати всі</button>
   </div>
 }

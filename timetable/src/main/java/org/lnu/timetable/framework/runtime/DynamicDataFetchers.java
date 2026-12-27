@@ -4,6 +4,7 @@ import com.google.common.base.CaseFormat;
 import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
+import io.r2dbc.spi.R2dbcException;
 import org.dataloader.BatchLoaderEnvironment;
 import org.dataloader.DataLoader;
 import org.lnu.timetable.framework.config.MutationDefinition;
@@ -18,6 +19,7 @@ import org.lnu.timetable.framework.query.R2dbcQueryEngine.Col;
 import org.lnu.timetable.framework.query.R2dbcQueryEngine.EnumValue;
 import org.lnu.timetable.framework.query.R2dbcQueryEngine.KeyedRow;
 import org.lnu.timetable.framework.schema.DataFetcherProvider;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.graphql.execution.BatchLoaderRegistry;
@@ -103,7 +105,7 @@ public class DynamicDataFetchers implements DataFetcherProvider {
             }
 
             List<Col> cols = resolveCols(md, nodesField.getSelectionSet());
-            return engine.selectList(md.tableName(), cols, columnOf(md, def.getOrderBy()), limit, offset, filters, rawFilters)
+            return engine.selectList(md.tableName(), cols, stableOrder(md, def.getOrderBy()), limit, offset, filters, rawFilters)
                 .collectList()
                 .flatMap(nodes -> {
                     if (!pageInfoSelected) {
@@ -376,7 +378,8 @@ public class DynamicDataFetchers implements DataFetcherProvider {
 
             if (value == null) {
                 if (!allowNullClear) continue;
-                columnValues.put(column, new R2dbcQueryEngine.NullValue(type));
+                columnValues.put(column, fm != null && fm.pgEnumType() != null
+                    ? new EnumValue(null, fm.pgEnumType()) : new R2dbcQueryEngine.NullValue(type));
                 if (data != null) data.put(field, null);
                 continue;
             }
@@ -543,11 +546,33 @@ public class DynamicDataFetchers implements DataFetcherProvider {
         if (e instanceof DuplicateKeyException) {
             status = statusContaining(def, "DUPLICAT");
         } else if (e instanceof DataIntegrityViolationException) {
-            status = statusContaining(def, "NOT_FOUND");
+            status = integrityStatus(def, e);
         } else {
             status = null;
         }
         return error(def, status != null ? status : statusContaining(def, "INTERNAL_SERVER_ERROR"));
+    }
+
+    /**
+     * Tells apart the problems Spring folds into one {@link DataIntegrityViolationException}, by the
+     * Postgres {@code SQLSTATE}. A foreign-key violation means two different things depending on the
+     * mutation: a create or update names a row that does not exist, a delete is refused because
+     * other rows still name this one.
+     */
+    static String integrityStatus(MutationDefinition def, Throwable e) {
+        Throwable root = NestedExceptionUtils.getMostSpecificCause(e);
+        String state = root instanceof R2dbcException r && r.getSqlState() != null ? r.getSqlState() : "";
+        // 23503 foreign_key_violation; 23001 restrict_violation, which PostgreSQL 18 raises for
+        // ON DELETE RESTRICT where earlier versions raised 23503.
+        if (state.equals("23503") || state.equals("23001")) {
+            return def.getMutationType() == MutationDefinition.MutationType.DELETE
+                ? MutationDefinition.IN_USE : statusContaining(def, "NOT_FOUND");
+        }
+        // 23514 check_violation, 23502 not_null_violation, class 22 data exceptions (too long, out of range)
+        if (state.equals("23514") || state.equals("23502") || state.startsWith("22")) {
+            return statusContaining(def, MutationDefinition.INVALID_VALUE);
+        }
+        return null;
     }
 
     private Map<String, Object> error(MutationDefinition def, String status) {
@@ -562,7 +587,7 @@ public class DynamicDataFetchers implements DataFetcherProvider {
         return statusContaining(def, entity + "_NOT_FOUND");
     }
 
-    private String statusContaining(MutationDefinition def, String token) {
+    private static String statusContaining(MutationDefinition def, String token) {
         return def.getErrorStatuses().stream()
             .map(MutationDefinition.ErrorStatus::name)
             .filter(name -> name.contains(token))
@@ -616,6 +641,16 @@ public class DynamicDataFetchers implements DataFetcherProvider {
     private SelectedField immediate(DataFetchingFieldSelectionSet selectionSet, String name) {
         return selectionSet.getImmediateFields().stream()
             .filter(f -> f.getName().equals(name)).findFirst().orElse(null);
+    }
+
+    /**
+     * The declared order with the key as a tie-breaker. Many orders are by a column with repeats — a
+     * surname, a semester — and rows equal in it come back in whatever order the scan produced, so
+     * the next page could repeat one row and skip another, and a list could reshuffle on reload.
+     */
+    private String stableOrder(EntityMetadata md, String field) {
+        String column = columnOf(md, field);
+        return column == null || column.equals(md.keyColumn()) ? column : column + ", " + md.keyColumn();
     }
 
     private String columnOf(EntityMetadata md, String field) {

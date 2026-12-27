@@ -1,5 +1,6 @@
-import { Component, DestroyRef, ElementRef, computed, forwardRef, inject, input, signal, ChangeDetectionStrategy } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, forwardRef, input, signal, viewChild } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
+import { DropdownList } from './dropdown';
 import { Option } from './search-select';
 
 /**
@@ -10,8 +11,9 @@ import { Option } from './search-select';
 @Component({
   selector: 'app-multi-select',
   template: `
-    <div class="ss ms" [class.open]="open()">
-      <div class="ss-control ms-control" (click)="open.set(true)">
+    <div class="ss ms" [class.open]="list.open()">
+      <div class="ss-control ms-control" tabindex="0" role="combobox" [attr.aria-expanded]="list.open()"
+           (click)="show()" (keydown)="onControlKey($event)">
         <div class="ms-tags">
           @if (selectedLabels().length) {
             @for (label of selectedLabels(); track label) {
@@ -23,23 +25,25 @@ import { Option } from './search-select';
         </div>
         <span class="ss-arrow">▾</span>
       </div>
-      @if (open()) {
+      @if (list.open()) {
         <div class="ss-menu ms-menu">
-          <input
+          <input #box
             class="ss-input ms-search"
-            [value]="search()"
-            (input)="onSearch($event)"
+            [value]="list.search()"
+            (input)="list.type($event)"
+            (keydown)="list.key($event, take)"
             placeholder="Пошук..."
             autocomplete="off" />
           <ul class="ms-list">
-            @for (o of filtered(); track o.id) {
-              <li [class.sel]="isSelected(o.id)" (click)="toggle(o.id)">
-                <input type="checkbox" [checked]="isSelected(o.id)" (click)="$event.preventDefault()" />
+            @for (o of list.drawn(); track o.id; let i = $index) {
+              <li [class.sel]="isSelected(o.id)" [class.active]="i === list.active()" (click)="toggle(o.id)">
+                <input type="checkbox" tabindex="-1" [checked]="isSelected(o.id)" (click)="$event.preventDefault()" />
                 <span>{{ o.label }}</span>
               </li>
             } @empty {
               <li class="ss-empty">Нічого не знайдено</li>
             }
+            @if (list.hidden()) { <li class="ss-empty">…і ще {{ list.hidden() }}. Уточніть пошук.</li> }
           </ul>
         </div>
       }
@@ -64,18 +68,13 @@ export class MultiSelect implements ControlValueAccessor {
   options = input<Option[]>([]);
   placeholder = input('— оберіть —');
 
-  private host = inject(ElementRef);
   value = signal<string[]>([]);
-  search = signal('');
-  open = signal(false);
+  readonly list = new DropdownList(this.options, () => this.value()[0]);
+  readonly take = (o: Option) => this.toggle(o.id);
+  private box = viewChild<ElementRef<HTMLInputElement>>('box');
 
   private onChange: (v: any) => void = () => {};
   private onTouched: () => void = () => {};
-
-  filtered = computed(() => {
-    const q = this.search().toLowerCase();
-    return this.options().filter((o) => o.label.toLowerCase().includes(q));
-  });
 
   selectedLabels = computed(() => {
     const ids = new Set(this.value());
@@ -93,8 +92,17 @@ export class MultiSelect implements ControlValueAccessor {
   registerOnChange(fn: any) { this.onChange = fn; }
   registerOnTouched(fn: any) { this.onTouched = fn; }
 
-  onSearch(e: Event) {
-    this.search.set((e.target as HTMLInputElement).value);
+  /** Opening puts the cursor in the search box, so the next thing typed looks for an option. */
+  show() {
+    this.list.show();
+    setTimeout(() => this.box()?.nativeElement.focus());
+  }
+
+  onControlKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') { this.list.key(e, this.take); return; }
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    this.show();
   }
 
   toggle(id: string) {
@@ -103,19 +111,5 @@ export class MultiSelect implements ControlValueAccessor {
     this.value.set(next);
     this.onChange(next);
     this.onTouched();
-  }
-
-  constructor() {
-    // See the identical constructor in SearchSelect for why this is a capture-phase listener on
-    // `document` rather than a (bubble-phase) @HostListener: modal content wrappers in this app
-    // call `$event.stopPropagation()` on click to keep the modal from closing, which also
-    // silently swallows the click before it can bubble to document. Since this component has no
-    // other way to close (toggling an item keeps the list open for further picks), that left it
-    // permanently stuck open inside any modal.
-    const onDocClick = (e: MouseEvent) => {
-      if (!this.host.nativeElement.contains(e.target)) this.open.set(false);
-    };
-    document.addEventListener('click', onDocClick, true);
-    inject(DestroyRef).onDestroy(() => document.removeEventListener('click', onDocClick, true));
   }
 }

@@ -2,8 +2,8 @@
  * Loads the browser solver from its TypeScript source, exactly as shipped, into Node.
  *
  * Types are stripped by `node:module` (22.13+), never compiled, so what is measured is literally the
- * file the application ships. A data URL cannot resolve a relative import, and the solver is two
- * modules — `timetable-solver.ts` and the search it runs, `timetable-gc-alns.ts` — so each `./x` is
+ * file the application ships. A data URL cannot resolve a relative import, and the solver is three
+ * modules — `timetable-solver.ts`, the search it runs and the rules it reads — so each `./x` is
  * replaced by the data URL of `x.ts`, loaded the same way.
  */
 import { readFileSync } from 'node:fs';

@@ -16,6 +16,8 @@ import { AccessLevel, allows, maxLevel } from './access-level';
 import { AccessNeed, anywhereNeed } from './access-need';
 import { AccessGate } from './access-gate';
 import { ResourceAccessPanel } from './resource-access';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
 
 type DeptSection = 'info' | 'lecturers' | 'combinedItems' | 'constraints'
   | 'timetableConstraints' | 'workloads' | 'workloadSummary' | 'workloadDetail' | 'timetable'
@@ -38,6 +40,8 @@ interface Department {
   phone?: string;
   faculty: { id: string; name: string };
 }
+
+const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbreviation', 'email', 'phone'] };
 
 @Component({
   selector: 'app-department-page',
@@ -167,17 +171,15 @@ export class DepartmentDetailPage implements OnInit {
   saveEdit() {
     const dept = this.department();
     if (!dept) return;
-    // facultyId must be included in update payload (required field)
-    const input: Record<string, any> = { facultyId: dept.faculty.id };
-    for (const f of ['name', 'abbreviation', 'email', 'phone']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
+    input['facultyId'] = dept.faculty.id; // required by the input payload;
     const q = `mutation($id: ID!, $input: DepartmentInputPayload!) { departments { updateDepartment(id: $id, department: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: this.departmentId, input }).subscribe({
       next: (d: any) => {
         const res = d.departments.updateDepartment;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

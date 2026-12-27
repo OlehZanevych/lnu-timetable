@@ -8,11 +8,14 @@ import { StudentPage } from './entity-pages';
 import { SearchSelect } from './search-select';
 import { STUDY_FORM_OPTIONS, toOptions } from './entities';
 import { sectionNav } from './section-route';
+import { mutationError } from './wording';
+import { formInput } from './form-input';
+import { TimetableView } from './timetable-view';
 
-type GroupSection = 'info' | 'students';
+type GroupSection = 'info' | 'timetable' | 'students';
 
 /** Which slugs `/academic-group/:id/:section` recognises — see `section-route.ts`. */
-const SECTION_KEYS: GroupSection[] = ['info', 'students'];
+const SECTION_KEYS: GroupSection[] = ['info', 'timetable', 'students'];
 
 interface AcademicGroup {
   id: string;
@@ -27,7 +30,7 @@ interface AcademicGroup {
   selector: 'app-academic-group-page',
   templateUrl: './academic-group-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterLink, FormsModule, StudentPage, SearchSelect]
+  imports: [RouterLink, FormsModule, StudentPage, SearchSelect, TimetableView]
 })
 export class AcademicGroupDetailPage implements OnInit {
   private route = inject(ActivatedRoute);
@@ -53,6 +56,9 @@ export class AcademicGroupDetailPage implements OnInit {
    */
   groupLevel = signal<AccessLevel | null>(null);
   canModifyGroup = computed(() => allows(maxLevel(this.auth.globalLevel(), this.groupLevel()), 'EDIT'));
+
+  /** An array because the shared timetable component filters by a list; one instance, so it loads once. */
+  readonly groupIds = [this.groupId];
 
   selectSection(key: GroupSection) { this.nav.select(key); }
 
@@ -114,19 +120,18 @@ export class AcademicGroupDetailPage implements OnInit {
   saveEdit() {
     const g = this.group();
     if (!g) return;
-    const input: Record<string, any> = { degreeProgramId: g.degreeProgram.id };
-    for (const f of ['name', 'studyForm']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
-    for (const f of ['courseYear', 'studentsCount']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = Number(this.editForm[f]);
-    }
+    const { input, problem } = formInput(this.editForm, {
+      required: { name: 'Назва', courseYear: 'Курс', studyForm: 'Форма навчання' },
+      optional: ['studentsCount'], numbers: ['courseYear', 'studentsCount']
+    }, true);
+    if (problem) { this.editError.set(problem); return; }
+    input['degreeProgramId'] = g.degreeProgram.id;
     const q = `mutation($id: ID!, $input: AcademicGroupInputPayload!) { academicGroups { updateAcademicGroup(id: $id, academicGroup: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: this.groupId, input }).subscribe({
       next: (d: any) => {
         const res = d.academicGroups.updateAcademicGroup;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

@@ -4,6 +4,7 @@ import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
 import { AccessLevel, ACCESS_LEVELS, ACCESS_LEVEL_HINTS, ACCESS_LEVEL_LABELS, allows } from './access-level';
 import { Option, SearchSelect } from './search-select';
+import { ConfirmService } from './confirm-dialog';
 
 export interface ResourceGrant {
   id: string;
@@ -52,6 +53,7 @@ export class ResourceAccessPanel implements OnChanges {
   @Input() resourceLabel = '';
 
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
 
   readonly levels = ACCESS_LEVELS;
@@ -265,7 +267,11 @@ export class ResourceAccessPanel implements OnChanges {
       });
   }
 
-  revoke(g: ResourceGrant) {
+  async revoke(g: ResourceGrant) {
+    if (!await this.confirm.ask({
+      title: 'Відкликання доступу', question: 'Відкликати доступ?', subject: this.granteeName(g),
+      confirmLabel: 'Так, відкликати', irreversible: false
+    })) return;
     this.error.set('');
     this.notice.set('');
     const q = `mutation($permissionId: ID!) { revokePermission(permissionId: $permissionId) { isSuccess errorStatus } }`;

@@ -1,20 +1,28 @@
-import { Component, Input, OnChanges, OnDestroy, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Component, ElementRef, Input, OnChanges, OnDestroy, OnInit, computed, inject, linkedSignal, signal,
+         ChangeDetectionStrategy } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { GqlVars, GraphqlService } from './graphql.service';
+import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { Option, SearchSelect } from './search-select';
-import { DAY_OF_WEEK_OPTIONS, HOUR_TYPE_OPTIONS, SEMESTER_PARITY_OPTIONS, WEEK_PARITY_OPTIONS,
+import { DAY_OF_WEEK_OPTIONS, SEMESTER_PARITY_OPTIONS, WEEK_PARITY_OPTIONS, hourTypeLabel,
          onlineClassPlatformLabel } from './entities';
 import { compareUk } from './sort';
+import { FilterChange, FilterOption, FilterPicker } from './filter-picker';
+import { SlotPicker } from './slot-picker';
+import { TimetableWeek, WeekSubject } from './timetable-week';
+import { WhenVisible } from './when-visible';
+import { warnBeforeLosing } from './unsaved-work';
+import { AbstractRoomRef, RoomRef, Surroundings, loadSurroundings } from './timetable-surroundings';
+import { BoardClass, BoardMeasure, BoardPlacement, Issue, Severity, SubjectKind, TimetableBoard, formatMinutes,
+         toBell, worstOf } from './timetable-board';
+import { PARITY_NAMES, parityCode, parseMinutes } from './timetable-rules';
 // Types only: the solver itself must not land in the initial bundle. It is reached through the Web
 // Worker, and — in the rare host with no `Worker` — through a dynamic import in runSolver().
 import type {
-  SolverAbstractRoom,
-  SolverConstraint,
-  SolverFixedEntry,
   SolverOptions,
   SolverPlacement,
   SolverConflict,
@@ -25,6 +33,7 @@ import type {
 } from './timetable-solver';
 import type { SerializedProblem, SolverRequest, SolverResponse } from './timetable-solver.worker';
 import { CourseTagRef, courseLabel } from './course-label';
+import { mutationError, pluralUk } from './wording';
 
 /** How long the solver may run. Small faculties converge in seconds; the longest setting is for a
  *  full re-generation of a large one, where the window-reduction phase keeps paying for a while. */
@@ -56,24 +65,6 @@ interface GroupRef {
   /** `academic_groups.students_count`, nullable — an abstract room's capacity is a ceiling on the
    *  sum of these across everything sharing it, and an unknown one counts as 0. */
   studentsCount?: number | null;
-}
-
-/**
- * One `abstract_rooms` row a workload may be held in: a place several classes legitimately share
- * at the same hour («Спортивні зали»). Not a room — nothing that reasons about room exclusivity
- * reads it — and its `capacity` caps the *total* students of everything in it at once.
- */
-interface AbstractRoomRef {
-  id: string;
-  name: string;
-  capacity?: number | null;
-  building?: { id: string } | null;
-}
-
-interface RoomRef {
-  id: string;
-  number: string;
-  name?: string | null;
 }
 
 interface LecturerRef {
@@ -235,7 +226,8 @@ interface Plan {
   unresolved: Block[];
 }
 
-type GenerationMode = 'gaps' | 'all';
+/** «selected» is the third way in: only the classes ticked on the board move, everything else stands. */
+type GenerationMode = 'gaps' | 'all' | 'selected';
 type GenerationStage = 'loading' | 'solving' | 'preview' | 'applying' | 'done' | 'error';
 
 const PHASE_LABELS: Record<string, string> = {
@@ -246,20 +238,47 @@ const PHASE_LABELS: Record<string, string> = {
   DONE: 'Завершено'
 };
 
-/** Selection shared by the three "current timetable around this faculty" queries. */
-const EXTERNAL_ENTRY_SELECTION = `nodes {
-  id dayOfWeek weekParity
-  classStartTime { id startTime }
-  room { id }
-  workload {
-    id durationHours
-    lecturers { id }
-    academicGroups { id studentsCount }
-    combinedGroups { academicGroups { id studentsCount } }
-    abstractRooms { id name capacity building { id } }
-    onlineClass { platform }
-  }
-}`;
+/** Which classes the board shows, besides whose they are. */
+type StatusFilter = '' | 'unplaced' | 'hard' | 'soft' | 'clean' | 'dirty';
+
+/** The query parameter each filter is kept in. */
+const FILTER_PARAM: Record<SubjectKind, string> = { group: 'groups', lecturer: 'lecturers', room: 'rooms' };
+
+/** One card of the board, with what is wrong with the class as it is stored. */
+interface Row {
+  block: Block;
+  issues: Issue[];
+  severity: Severity | null;
+}
+
+/** How to put one class back where it was. */
+interface UndoStep {
+  workloadId: string;
+  /** The row to act on; for one that was deleted, the id it had. */
+  entryId: string;
+  /** Where it was — null when it was nowhere, so undoing means taking it off again. */
+  was: SolverPlacement | null;
+  deleted: boolean;
+}
+
+interface UndoEntry {
+  label: string;
+  steps: UndoStep[];
+}
+
+/** What a plan is worth, in the figures the board itself is judged by. */
+interface PlanImpact {
+  before: BoardMeasure;
+  after: BoardMeasure;
+  unplacedBefore: number;
+  unplacedAfter: number;
+}
+
+/** Cards rendered at once, and how many more each time the end of the list comes into view. */
+const PAGE = 30;
+
+/** How long a «Збережено» note stays, in ms — long enough to reach its «Повернути». */
+const TOAST_MS = 9000;
 
 /**
  * Faculty-wide schedule builder: auto-generates one "block" per class session required by every
@@ -279,11 +298,17 @@ const EXTERNAL_ENTRY_SELECTION = `nodes {
   selector: 'app-faculty-timetable-list',
   templateUrl: './faculty-timetable-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect]
+  imports: [FormsModule, RouterLink, SearchSelect, FilterPicker, SlotPicker, TimetableWeek, WhenVisible],
+  host: { '(document:keydown)': 'onKey($event)' }
 })
 export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   private gql = inject(GraphqlService);
   private auth = inject(AuthService);
+  private route = inject(ActivatedRoute);
+  private router = inject(Router);
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  constructor() { warnBeforeLosing(() => this.dirtyKeys().size > 0); }
 
   @Input() facultyId!: string;
 
@@ -305,7 +330,9 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   /** «Скасувати» on a placed class, which deletes its `timetable_entries` row. */
   canDelete = computed(() => allows(this.effectiveLevel(), 'FULL'));
 
-  readonly HOUR_TYPE_OPTIONS = HOUR_TYPE_OPTIONS;
+  readonly hourTypeLabel = hourTypeLabel;
+  readonly formatMinutes = formatMinutes;
+  readonly pluralUk = pluralUk;
   readonly DAY_OF_WEEK_OPTIONS: Option[] = DAY_OF_WEEK_OPTIONS.map((o) => ({ id: o.value, label: o.label }));
   readonly BIWEEKLY_PARITY_OPTIONS: Option[] = WEEK_PARITY_OPTIONS
     .filter((o) => o.value !== 'WEEKLY')
@@ -333,7 +360,11 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   private wciItems = signal<RawWorkingItem[]>([]);
   private combinedItems = signal<RawCombinedItem[]>([]);
 
-  roomOptions = signal<Option[]>([]);
+  /** Every room met so far, by id: this faculty's, plus any a workload or a stored class names. */
+  private rooms = signal<ReadonlyMap<string, RoomRef>>(new Map());
+  roomOptions = computed<Option[]>(() => [...this.rooms().values()]
+    .map((r) => ({ id: r.id, label: r.name ? `${r.number} (${r.name})` : r.number }))
+    .sort((a, b) => compareUk(a.label, b.label)));
   /** Rooms belonging to this faculty — the domain a workload with no room restriction may use. */
   private facultyRoomIds = signal<string[]>([]);
 
@@ -364,9 +395,555 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
 
   blocks = computed(() => this.buildBlocks());
 
+  // ── The board: what is wrong, and where ───────────────────────────────────
+
+  /** The constraints, buildings and outside classes the checks need; null until they arrive. */
+  private surroundings = signal<Surroundings | null>(null);
+  boardError = signal('');
+
+  /** Every class with its surroundings, or null while those are still being read. */
+  board = computed<TimetableBoard | null>(() => {
+    const around = this.surroundings();
+    if (!around) return null;
+    const minutes = this.academicHourDurationMinutes();
+    const groups = new Map<string, string>();
+    const lecturers = new Map<string, string>();
+    const classes: BoardClass[] = this.blocks().map((b) => {
+      b.academicGroupIds.forEach((id, i) => groups.set(id, b.academicGroupNames[i]));
+      b.lecturerIds.forEach((id, i) => lecturers.set(id, shortName(b.lecturerNames[i])));
+      const stored = this.storedPlacement(b);
+      return {
+        key: b.key, external: false, title: b.courseName, hourType: hourTypeLabel(b.hourType),
+        durationMinutes: b.durationHours * minutes, setId: b.classStartTimeSetId ?? '',
+        lecturerIds: b.lecturerIds, groupIds: b.academicGroupIds, roomIds: b.roomIds,
+        abstractRoomId: b.abstractRoom?.id ?? null, isOnline: b.isOnline, studentsCount: b.studentsCount,
+        isBiweekly: b.isBiweekly, placement: stored ? this.toBoardPlacement(stored) : null
+      };
+    });
+    for (const e of around.external) {
+      e.groupIds.forEach((id, i) => { if (!groups.has(id)) groups.set(id, e.groupNames[i]); });
+      const start = parseMinutes(e.startTime);
+      if (start < 0) continue;
+      classes.push({
+        key: `external:${e.id}`, external: true, title: e.title, hourType: e.hourType,
+        durationMinutes: e.durationHours * minutes, setId: '', lecturerIds: e.lecturerIds, groupIds: e.groupIds,
+        roomIds: [], abstractRoomId: e.abstractRoomId, isOnline: e.isOnline, studentsCount: e.studentsCount,
+        isBiweekly: e.weekParity !== 'WEEKLY',
+        placement: { day: e.dayOfWeek, start, roomId: e.roomId, parity: parityCode(e.weekParity) }
+      });
+    }
+    return new TimetableBoard(classes, {
+      bells: this.classStartTimes().map(toBell), days: WORKING_DAYS, facultyRoomIds: this.facultyRoomIds(),
+      lecturerConstraints: around.lecturerConstraints, groupConstraints: around.groupConstraints,
+      roomConstraints: around.roomConstraints, roomBuilding: around.roomBuilding,
+      buildingTravel: around.buildingTravel, abstractRooms: around.abstractRooms,
+      abstractRoomTravelMinutes: this.abstractRoomTravelMinutes(),
+      universityCommuteMinutes: this.universityCommuteMinutes(),
+      names: {
+        group: groups, lecturer: lecturers, room: new Map([...this.rooms()].map(([id, r]) => [id, r.number]))
+      }
+    });
+  });
+
+  /** What each stored class breaks, by block key. */
+  issues = computed<Map<string, Issue[]>>(() => {
+    const board = this.board();
+    const map = new Map<string, Issue[]>();
+    if (board) for (const c of board.classes) if (!c.external && c.placement) map.set(c.key, board.check(c.key));
+    return map;
+  });
+
+  private rows = computed<Row[]>(() => {
+    const issues = this.issues();
+    return this.blocks().map((block) => {
+      const list = issues.get(block.key) ?? [];
+      return { block, issues: list, severity: worstOf(list) };
+    });
+  });
+
+  /** Where a block is stored, in the shape everything else speaks; null when it is nowhere. */
+  private storedPlacement(b: Block): SolverPlacement | null {
+    if (!b.entryId || b.dayOfWeek == null || !b.classStartTimeId) return null;
+    return {
+      dayOfWeek: b.dayOfWeek, classStartTimeId: b.classStartTimeId, roomId: b.roomId,
+      weekParity: b.weekParity as SolverPlacement['weekParity']
+    };
+  }
+
+  private toBoardPlacement(p: SolverPlacement): BoardPlacement {
+    return {
+      day: p.dayOfWeek, start: parseMinutes(this.classStartTimeStarts().get(p.classStartTimeId) ?? ''),
+      roomId: p.roomId, parity: parityCode(p.weekParity)
+    };
+  }
+
+  private fromBoardPlacement(block: Block, p: BoardPlacement): SolverPlacement | null {
+    const time = this.classStartTimes().find((t) =>
+      t.setId === (block.classStartTimeSetId ?? '') && parseMinutes(t.startTime) === p.start);
+    return time ? { dayOfWeek: p.day, classStartTimeId: time.id, roomId: p.roomId, weekParity: PARITY_NAMES[p.parity] } : null;
+  }
+
+  private readSurroundings(): Promise<Surroundings> {
+    const lecturerIds = new Set<string>();
+    const groupIds = new Set<string>();
+    const roomIds = new Set<string>(this.facultyRoomIds());
+    const workloadIds = new Set<string>();
+    const abstractRooms: AbstractRoomRef[] = [];
+    for (const b of this.blocks()) {
+      b.lecturerIds.forEach((id) => lecturerIds.add(id));
+      b.academicGroupIds.forEach((id) => groupIds.add(id));
+      b.roomIds.forEach((id) => roomIds.add(id));
+      if (b.roomId) roomIds.add(b.roomId);
+      if (b.abstractRoom) abstractRooms.push(b.abstractRoom);
+      workloadIds.add(b.workloadId);
+    }
+    return loadSurroundings((q, v) => this.request(q, v), {
+      facultyId: this.facultyId, semesterParity: this.selectedSemesterParity(),
+      lecturerIds, groupIds, roomIds, workloadIds, abstractRooms
+    }).then((around) => { this.mergeRooms(around.rooms); return around; });
+  }
+
+  private async loadBoardContext(token: number) {
+    this.boardError.set('');
+    try {
+      const around = await this.readSurroundings();
+      if (token === this.loadToken) this.surroundings.set(around);
+    } catch (e) {
+      // The board can still be edited blind, exactly as it could before it was able to see.
+      if (token === this.loadToken) this.boardError.set(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  retryBoard() {
+    void this.loadBoardContext(this.loadToken);
+  }
+
+  // ── Filters ───────────────────────────────────────────────────────────────
+  //
+  // Kept in the address, like the tab itself: «група ПМі-31» can be sent to a colleague, survives a
+  // reload, and — since switching from one group to the next is the commonest thing done here — is what
+  // the browser's Back button returns to.
+
+  private query = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
+
+  readonly filters = computed<Record<SubjectKind, string[]>>(() => {
+    const ids = (name: string) => (this.query().get(name) ?? '').split(',').filter(Boolean);
+    return { group: ids(FILTER_PARAM.group), lecturer: ids(FILTER_PARAM.lecturer), room: ids(FILTER_PARAM.room) };
+  });
+  status = computed<StatusFilter>(() => (this.query().get('show') ?? '') as StatusFilter);
+  search = computed(() => this.query().get('q') ?? '');
+
+  anyFilter = computed(() => !!this.status() || !!this.search() || this.anySubject());
+  private anySubject = computed(() => Object.values(this.filters()).some((ids) => ids.length > 0));
+
+  /** Whether anything other than `kind` narrows the board. */
+  othersActive(kind: SubjectKind): boolean {
+    const f = this.filters();
+    return !!this.status() || !!this.search()
+      || (Object.keys(f) as SubjectKind[]).some((k) => k !== kind && f[k].length > 0);
+  }
+
+  private setQuery(queryParams: Record<string, string | null>, replaceUrl = false) {
+    void this.router.navigate([], { relativeTo: this.route, queryParams, queryParamsHandling: 'merge', replaceUrl });
+  }
+
+  onFilter(kind: SubjectKind, change: FilterChange) {
+    const own = { [FILTER_PARAM[kind]]: change.ids.join(',') || null };
+    this.setQuery(change.leaveOthers ? { ...NO_FILTERS, ...own } : own);
+  }
+
+  /** Shows one group, lecturer or room and nothing else — what clicking a name on a card does. */
+  focusOn(kind: SubjectKind, id: string) {
+    this.setQuery({ ...NO_FILTERS, [FILTER_PARAM[kind]]: id });
+    this.scrollToBoard();
+  }
+
+  isFocused(kind: SubjectKind, id: string): boolean {
+    return this.filters()[kind].includes(id);
+  }
+
+  setStatus(status: StatusFilter) {
+    this.setQuery({ show: this.status() === status ? null : status || null });
+  }
+
+  setSearch(text: string) {
+    this.setQuery({ q: text || null }, true);
+  }
+
+  clearFilters() {
+    this.setQuery(NO_FILTERS);
+  }
+
+  /** Whose a class is. One not placed yet belongs to the rooms it has been given to choose from. */
+  private subjectIds(b: Block, kind: SubjectKind): string[] {
+    if (kind === 'group') return b.academicGroupIds;
+    if (kind === 'lecturer') return b.lecturerIds;
+    return b.roomId ? [b.roomId] : b.dayOfWeek == null ? b.roomIds : [];
+  }
+
+  private matches(r: Row, except?: SubjectKind | 'status'): boolean {
+    const f = this.filters();
+    for (const kind of ['group', 'lecturer', 'room'] as const) {
+      if (kind === except || !f[kind].length) continue;
+      if (!this.subjectIds(r.block, kind).some((id) => f[kind].includes(id))) return false;
+    }
+    const q = this.search().trim().toLowerCase();
+    if (q && !r.block.courseLabel.toLowerCase().includes(q)) return false;
+    return except === 'status' || this.hasStatus(r, this.status());
+  }
+
+  private hasStatus(r: Row, s: StatusFilter): boolean {
+    switch (s) {
+      case 'unplaced': return r.block.dayOfWeek == null;
+      case 'hard': return r.severity === 'hard';
+      case 'soft': return r.issues.some((i) => i.severity === 'soft');
+      case 'clean': return r.block.dayOfWeek != null && !r.severity;
+      case 'dirty': return this.dirtyKeys().has(r.block.key);
+      default: return true;
+    }
+  }
+
+  shown = computed(() => this.rows().filter((r) => this.matches(r)));
+
+  /** How many cards each status would leave, under the other filters. */
+  statusCounts = computed(() => {
+    const rows = this.rows().filter((r) => this.matches(r, 'status'));
+    const n = (s: StatusFilter) => rows.filter((r) => this.hasStatus(r, s)).length;
+    return { all: rows.length, unplaced: n('unplaced'), hard: n('hard'), soft: n('soft'), clean: n('clean'), dirty: n('dirty') };
+  });
+
+  groupChoices = computed(() => this.choices('group'));
+  lecturerChoices = computed(() => this.choices('lecturer'));
+  roomChoices = computed(() => this.choices('room'));
+
+  private choices(kind: SubjectKind): FilterOption[] {
+    const byId = new Map<string, FilterOption>();
+    for (const r of this.rows()) {
+      const inScope = this.matches(r, kind);
+      const b = r.block;
+      this.subjectIds(b, kind).forEach((id, i) => {
+        let o = byId.get(id);
+        if (!o) {
+          const label = kind === 'group' ? b.academicGroupNames[i] : kind === 'lecturer' ? b.lecturerNames[i]
+            : this.rooms().get(id)?.number ?? '…';
+          byId.set(id, o = { id, label, count: 0, hard: 0, soft: 0 });
+        }
+        if (!inScope) return;
+        o.count++;
+        if (r.severity === 'hard') o.hard++;
+        else if (r.severity === 'soft') o.soft++;
+      });
+    }
+    return [...byId.values()].sort((a, b) => compareUk(a.label, b.label));
+  }
+
+  /** The groups, lecturers and rooms a week can be drawn for: each filter that names exactly one. */
+  weekSubjects = computed<WeekSubject[]>(() => {
+    const f = this.filters();
+    const choices = { group: this.groupChoices(), lecturer: this.lecturerChoices(), room: this.roomChoices() };
+    return (['group', 'lecturer', 'room'] as const).filter((k) => f[k].length === 1).flatMap((kind) => {
+      const o = choices[kind].find((x) => x.id === f[kind][0]);
+      return o ? [{ kind, id: o.id, label: kind === 'room' ? `ауд. ${o.label}` : o.label }] : [];
+    });
+  });
+  private weekKind = signal<SubjectKind | null>(null);
+  week = computed(() => this.weekSubjects().find((s) => s.kind === this.weekKind()) ?? this.weekSubjects()[0] ?? null);
+  weekOpen = signal(true);
+
+  showWeekOf(kind: SubjectKind) {
+    this.weekKind.set(kind);
+  }
+
+  // ── The list ──────────────────────────────────────────────────────────────
+
+  /** Eight hundred cards of pickers are a page a browser labours over; the end of the list asks for more. */
+  private filterKey = computed(() => JSON.stringify([this.filters(), this.status(), this.search(), this.selectedSemesterParity()]));
+  private limit = linkedSignal<string, number>({ source: this.filterKey, computation: () => PAGE });
+  visible = computed(() => this.shown().slice(0, this.limit()));
+  hasMore = computed(() => this.shown().length > this.limit());
+
+  showMore() {
+    this.limit.update((n) => n + PAGE);
+  }
+
+  /** The day heading a card starts, or '' when it is in the same day as the one above. */
+  headingBefore(i: number): string {
+    const rows = this.visible();
+    const day = rows[i].block.dayOfWeek;
+    if (i > 0 && rows[i - 1].block.dayOfWeek === day) return '';
+    const n = this.shown().filter((r) => r.block.dayOfWeek === day).length;
+    return `${day == null ? 'Не заплановано' : this.dayLabel(day)} · ${n}`;
+  }
+
+  flashKey = signal('');
+
+  /** Brings another class into view, leaving the filters for a group they share when they hide it. */
+  reveal(key: string, issue?: Issue) {
+    let at = this.shown().findIndex((r) => r.block.key === key);
+    if (at < 0 && issue?.subjectKind && issue.subjectIds.length) {
+      this.setQuery({ ...NO_FILTERS, [FILTER_PARAM[issue.subjectKind]]: issue.subjectIds[0] });
+    }
+    setTimeout(() => {
+      at = this.shown().findIndex((r) => r.block.key === key);
+      if (at < 0) return;
+      if (at >= this.limit()) this.limit.set(at + PAGE);
+      this.flashKey.set(key);
+      setTimeout(() => this.cardOf(key)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+      setTimeout(() => { if (this.flashKey() === key) this.flashKey.set(''); }, 2500);
+    }, 50);
+  }
+
+  private cardOf(key: string): Element | null {
+    return this.host.nativeElement.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  }
+
+  private scrollToBoard() {
+    setTimeout(() => {
+      const top = this.host.nativeElement.querySelector('.tb-anchor');
+      if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' });
+    }, 50);
+  }
+
+  // ── Drafts ────────────────────────────────────────────────────────────────
+
+  /** Bumped by every edit of a card: `formState` is plain data, and a computed only follows signals. */
+  private draftTick = signal(0);
+
+  touch() {
+    this.draftTick.update((n) => n + 1);
+  }
+
+  /** Cards holding a choice that has not been saved. */
+  dirtyKeys = computed<ReadonlySet<string>>(() => {
+    this.draftTick();
+    return new Set(this.blocks().filter((b) => {
+      const f = this.formState[b.key];
+      return !!f && f.stamp === stampOf(b) && !sameChoice(f, seedOf(b));
+    }).map((b) => b.key));
+  });
+
+  /** What each unsaved choice would break, for the ones complete enough to say. */
+  private draftIssues = computed<Map<string, Issue[]>>(() => {
+    const board = this.board();
+    const map = new Map<string, Issue[]>();
+    if (!board) return map;
+    for (const b of this.blocks()) {
+      if (!this.dirtyKeys().has(b.key)) continue;
+      const p = this.draftPlacement(b);
+      if (p) map.set(b.key, board.consider(b.key, this.toBoardPlacement(p)));
+    }
+    return map;
+  });
+
+  private draftPlacement(b: Block): SolverPlacement | null {
+    const f = this.formState[b.key];
+    if (!f?.dayOfWeek || !f.classStartTimeId) return null;
+    return {
+      dayOfWeek: Number(f.dayOfWeek), classStartTimeId: f.classStartTimeId,
+      roomId: this.isInRoom(b) ? f.roomId || null : null,
+      weekParity: (b.isBiweekly ? f.weekParity || 'NUMERATOR' : 'WEEKLY') as SolverPlacement['weekParity']
+    };
+  }
+
+  /** What the foot of a card lists: the unsaved choice's problems while there is one, else the stored one's. */
+  issuesOf(r: Row): Issue[] {
+    return this.draftIssues().get(r.block.key) ?? r.issues;
+  }
+
+  isDraftJudged(b: Block): boolean {
+    return this.draftIssues().has(b.key);
+  }
+
+  severityOf(r: Row): Severity | null {
+    return worstOf(this.issuesOf(r));
+  }
+
+  resetDraft(b: Block) {
+    delete this.formState[b.key];
+    this.touch();
+  }
+
+  async saveDrafts() {
+    for (const b of this.blocks()) {
+      if (this.dirtyKeys().has(b.key) && this.canSave(b) && !(await this.save(b))) return;
+    }
+  }
+
+  /**
+   * The rooms offered on a card: the workload's own first, then the rest, and — once the card names an
+   * hour — which of them are free then. Remembered per card and hour, since the template asks every time.
+   */
+  roomOptionsFor(b: Block): Option[] {
+    const board = this.board();
+    const all = this.roomOptions();
+    if (!board) return all;
+    if (this.roomCache.board !== board || this.roomCache.all !== all) this.roomCache = { board, all, lists: new Map() };
+    const draft = this.draftPlacement(b);
+    const at = draft ? this.toBoardPlacement(draft) : null;
+    const key = `${b.key}|${at ? `${at.day}:${at.start}:${at.parity}` : ''}`;
+    let list = this.roomCache.lists.get(key);
+    if (!list) {
+      const c = board.get(b.key)!;
+      const allowed = new Set(board.allowedRooms(c));
+      const rank = (id: string) => {
+        if (!allowed.has(id)) return 2;
+        return at && !board.roomIsFree(c, id, at) ? 1 : 0;
+      };
+      list = all.map((o) => ({ o, rank: rank(o.id) })).sort((x, y) => x.rank - y.rank).map(({ o, rank: r }) => ({
+        id: o.id, label: r === 2 ? `${o.label} — не дозволена` : r === 1 ? `${o.label} — зайнята` : at ? `${o.label} — вільна` : o.label
+      }));
+      this.roomCache.lists.set(key, list);
+    }
+    return list;
+  }
+  private roomCache: { board: TimetableBoard | null; all: Option[]; lists: Map<string, Option[]> } =
+    { board: null, all: [], lists: new Map() };
+
+  // ── The start-time window ─────────────────────────────────────────────────
+
+  pickerKey = signal<string | null>(null);
+  pickerBlock = computed(() => this.blocks().find((b) => b.key === this.pickerKey()) ?? null);
+  pickerDraft = signal<{ day: number | null; start: number | null; roomId: string | null; parity: number }>(
+    { day: null, start: null, roomId: null, parity: 0 });
+
+  openPicker(block: Block, at?: BoardPlacement) {
+    if (!this.board() || !this.canEdit()) return;
+    const f = this.form(block);
+    const start = f.classStartTimeId ? parseMinutes(this.classStartTimeStarts().get(f.classStartTimeId) ?? '') : null;
+    this.pickerDraft.set(at ?? {
+      day: f.dayOfWeek ? Number(f.dayOfWeek) : null, start, roomId: f.roomId || null,
+      parity: parityCode((block.isBiweekly ? f.weekParity || 'NUMERATOR' : 'WEEKLY') as SolverPlacement['weekParity'])
+    });
+    this.pickerKey.set(block.key);
+  }
+
+  openPickerFor(key: string) {
+    const block = this.blocks().find((b) => b.key === key);
+    if (block) this.openPicker(block);
+  }
+
+  async savePicked(p: BoardPlacement) {
+    const block = this.pickerBlock();
+    const placement = block && this.fromBoardPlacement(block, p);
+    if (block && placement && await this.store(block, placement)) this.pickerKey.set(null);
+  }
+
+  /** A class let go over another hour of the week. Red is a question rather than a refusal. */
+  onDrop(e: { key: string; placement: BoardPlacement; severity: Severity | null }) {
+    const block = this.blocks().find((b) => b.key === e.key);
+    if (!block) return;
+    const placement = this.fromBoardPlacement(block, e.placement);
+    if (e.severity === 'hard' || !placement) this.openPicker(block, e.placement);
+    else void this.store(block, placement);
+  }
+
+  // ── The selection ─────────────────────────────────────────────────────────
+
+  selection = signal<ReadonlySet<string>>(new Set());
+  private lastTicked = '';
+
+  /** Ticks one card, or with Shift everything between it and the one ticked before. */
+  toggleSelect(key: string, range = false) {
+    const next = new Set(this.selection());
+    const on = !next.has(key);
+    const keys = this.shown().map((r) => r.block.key);
+    const from = keys.indexOf(this.lastTicked), to = keys.indexOf(key);
+    if (range && from >= 0 && to >= 0) {
+      for (const k of keys.slice(Math.min(from, to), Math.max(from, to) + 1)) if (on) next.add(k); else next.delete(k);
+    } else if (on) next.add(key);
+    else next.delete(key);
+    this.lastTicked = key;
+    this.selection.set(next);
+  }
+
+  allShownSelected = computed(() => this.shown().length > 0 && this.shown().every((r) => this.selection().has(r.block.key)));
+
+  toggleAllShown() {
+    const next = new Set(this.selection());
+    const on = !this.allShownSelected();
+    for (const r of this.shown()) if (on) next.add(r.block.key); else next.delete(r.block.key);
+    this.selection.set(next);
+  }
+
+  clearSelection() {
+    this.selection.set(new Set());
+  }
+
+  /** Classes the ticked ones collide with, that are not ticked themselves: moving one side of a clash is
+   *  often impossible where moving either would do. */
+  colliding = computed<string[]>(() => {
+    const issues = this.issues();
+    const more = new Set<string>();
+    for (const key of this.selection()) {
+      for (const i of issues.get(key) ?? []) {
+        if (i.severity === 'hard' && i.otherKey && issues.has(i.otherKey) && !this.selection().has(i.otherKey)) more.add(i.otherKey);
+      }
+    }
+    return [...more];
+  });
+
+  selectColliding() {
+    this.selection.set(new Set([...this.selection(), ...this.colliding()]));
+  }
+
+  selectedBlocks = computed(() => this.blocks().filter((b) => this.selection().has(b.key)));
+
+  /** Two placed classes on the same bells and the same rhythm can simply trade places — unless they are
+   *  two hours of one workload, which would trade into exactly the timetable there already is. */
+  canSwap = computed(() => {
+    const [a, b, more] = this.selectedBlocks();
+    return !!a && !!b && !more && a.dayOfWeek != null && b.dayOfWeek != null && a.workloadId !== b.workloadId
+      && a.classStartTimeSetId === b.classStartTimeSetId && a.isBiweekly === b.isBiweekly
+      // At one and the same hour there is nothing to exchange, and the search for a free room would still move one.
+      && !(a.dayOfWeek === b.dayOfWeek && a.classStartTimeId === b.classStartTimeId && a.weekParity === b.weekParity);
+  });
+
+  async swapSelected() {
+    const board = this.board();
+    const [a, b] = this.selectedBlocks();
+    if (!board || !this.canSwap() || !this.canEdit()) return;
+    const pa = this.storedPlacement(a)!, pb = this.storedPlacement(b)!;
+    // Each goes to the other's hour. It keeps its room if that is free once both have moved, and takes the
+    // room the other leaves if not.
+    const moved = board.with(new Map([[a.key, null], [b.key, null]]));
+    const place = (block: Block, own: SolverPlacement, to: SolverPlacement): SolverPlacement => {
+      const c = moved.get(block.key)!;
+      const at = { ...own, dayOfWeek: to.dayOfWeek, classStartTimeId: to.classStartTimeId, weekParity: to.weekParity };
+      if (!this.isInRoom(block)) return at;
+      const free = (id: string | null) => !!id && moved.allowedRooms(c).includes(id) && moved.roomIsFree(c, id, this.toBoardPlacement(at));
+      return free(own.roomId) || !free(to.roomId) ? at : { ...at, roomId: to.roomId };
+    };
+    await this.move([{ block: a, placement: place(a, pa, pb) }, { block: b, placement: place(b, pb, pa) }],
+                    `обмін «${a.courseName}» і «${b.courseName}»`);
+  }
+
+  async unscheduleSelected() {
+    const placed = this.selectedBlocks().filter((b) => b.entryId);
+    if (!placed.length || !this.canDelete()) return;
+    const undo: UndoEntry = { label: `зняття з розкладу (${placed.length})`, steps: [] };
+    await this.guarded(async () => {
+      try {
+        for (const b of placed) await this.deleteRow(b, undo);
+      } finally {
+        this.remember(undo);
+      }
+      this.clearSelection();
+      this.say(`Знято з розкладу: ${placed.length} ${pluralUk(placed.length, 'заняття', 'заняття', 'занять')}`, true);
+    });
+  }
+
+  selectedPlacedCount = computed(() => this.selectedBlocks().filter((b) => b.entryId).length);
+
   // ── Generation state ──────────────────────────────────────────────────────
 
+  /** What the panel is set to. */
   genMode = signal<GenerationMode>('gaps');
+  /** What the run in the modal is doing — the panel's mode, or «selected» when started from the selection. */
+  runMode = signal<GenerationMode>('gaps');
+  /** Whether classes improved from the selection must stay in the rooms they are in. */
+  keepRooms = signal(false);
+  /** Whether they must stay off Saturday — a day the search has nothing against and people have. */
+  spareSaturday = signal(true);
   genBudget = signal('30000');
   genOpen = signal(false);
   genStage = signal<GenerationStage>('loading');
@@ -381,6 +958,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   private genSnapshot: SolverProgress | null = null;
   genResult = signal<SolverResult | null>(null);
   genPlan = signal<Plan | null>(null);
+  genImpact = signal<PlanImpact | null>(null);
   genError = signal('');
   genLoadingStep = signal('');
   applyDone = signal(0);
@@ -431,6 +1009,8 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
 
   ngOnChanges() {
     if (!this.initialized || !this.facultyId) return;
+    this.startOver();
+    this.rooms.set(new Map());
     this.loadPermission();
     this.loadRooms();
     if (this.parityResolved) this.loadItems();
@@ -472,43 +1052,65 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    */
   private loadToken = 0;
 
-  private loadItems() {
+  /** The first load of a semester; later re-reads keep what is on screen. */
+  loading = signal(true);
+
+  private async loadItems() {
     const token = ++this.loadToken;
-    this.loadWorkingCurriculumItems(token);
-    this.loadCombinedItems(token);
+    try {
+      await Promise.all([this.loadWorkingCurriculumItems(token), this.loadCombinedItems(token)]);
+      if (token !== this.loadToken) return;
+      this.error.set('');
+      this.loading.set(false);
+      await this.loadBoardContext(token);
+    } catch (e) {
+      if (token !== this.loadToken) return;
+      this.error.set(e instanceof Error ? e.message : String(e));
+      this.loading.set(false);
+    }
   }
 
   onParityChange(value: string) {
+    if (value === this.selectedSemesterParity()) return;
     this.selectedSemesterParity.set(value);
+    this.startOver();
     this.loadItems();
+  }
+
+  /** Another semester or another faculty is another timetable: nothing done to this one applies to it. */
+  private startOver() {
+    this.loading.set(true);
+    this.wciItems.set([]);
+    this.combinedItems.set([]);
+    this.surroundings.set(null);
+    this.selection.set(new Set());
+    this.history.set([]);
+    this.pickerKey.set(null);
+    this.formState = {};
+    this.draftTick.update((n) => n + 1);
+    this.toast.set(null);
   }
 
   // Filtered server-side by facultyId (an EXISTS subquery through departments) and semesterParity
   // (an EXISTS subquery through curriculum_item_hours/curriculum_items) — see
   // CurriculumSchemaConfig#configureWorkingCurriculumItem — so there's no need to fetch every
   // working curriculum item in the system and narrow it down client-side.
-  private loadWorkingCurriculumItems(token: number) {
-    const q =`query($facultyId: ID, $semesterParity: String, $limit: Int!, $offset: Int!) { workingCurriculumItems { workingCurriculumItemConnection(limit: $limit, offset: $offset, facultyId: $facultyId, semesterParity: $semesterParity) { nodes {
+  private async loadWorkingCurriculumItems(token: number) {
+    const q = `query($facultyId: ID, $semesterParity: String, $limit: Int!, $offset: Int!) { workingCurriculumItems { workingCurriculumItemConnection(limit: $limit, offset: $offset, facultyId: $facultyId, semesterParity: $semesterParity) { nodes {
       id
       combinedWorkingCurriculumItems { id }
       course { id name semester tags { tag } }
       curriculumItemHours { hourType hours curriculumItem { course { id name courseType semester tags { tag } } } }
       workloads { ${WORKLOAD_SELECTION} }
     } } } }`;
-    this.gql.request(q, { facultyId: this.facultyId, semesterParity: this.selectedSemesterParity(), limit: 5000, offset: 0 }).subscribe({
-      next: (d: any) => {
-        if (token !== this.loadToken) return;
-        this.wciItems.set(d.workingCurriculumItems.workingCurriculumItemConnection.nodes);
-        this.error.set('');
-      },
-      error: (e) => { if (token === this.loadToken) this.error.set(e.message); }
-    });
+    const d = await this.request(q, { facultyId: this.facultyId, semesterParity: this.selectedSemesterParity(), limit: 5000, offset: 0 });
+    if (token === this.loadToken) this.wciItems.set(d.workingCurriculumItems.workingCurriculumItemConnection.nodes);
   }
 
   // Filtered server-side by facultyId and semesterParity (EXISTS subqueries through the member
   // working curriculum items — see CurriculumSchemaConfig#configureCombinedWorkingCurriculumItem),
   // so there's no need to fetch every combined item in the system and narrow it down client-side.
-  private loadCombinedItems(token: number) {
+  private async loadCombinedItems(token: number) {
     const q = `query($facultyId: ID, $semesterParity: String, $limit: Int!, $offset: Int!) { combinedWorkingCurriculumItems { combinedWorkingCurriculumItemConnection(limit: $limit, offset: $offset, facultyId: $facultyId, semesterParity: $semesterParity) { nodes {
       id
       workingCurriculumItems {
@@ -518,14 +1120,8 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
       }
       workloads { ${WORKLOAD_SELECTION} }
     } } } }`;
-    this.gql.request(q, { facultyId: this.facultyId, semesterParity: this.selectedSemesterParity(), limit: 2000, offset: 0 }).subscribe({
-      next: (d: any) => {
-        if (token !== this.loadToken) return;
-        this.combinedItems.set(d.combinedWorkingCurriculumItems.combinedWorkingCurriculumItemConnection.nodes);
-        this.error.set('');
-      },
-      error: (e) => { if (token === this.loadToken) this.error.set(e.message); }
-    });
+    const d = await this.request(q, { facultyId: this.facultyId, semesterParity: this.selectedSemesterParity(), limit: 2000, offset: 0 });
+    if (token === this.loadToken) this.combinedItems.set(d.combinedWorkingCurriculumItems.combinedWorkingCurriculumItemConnection.nodes);
   }
 
   private loadGlobalProperties() {
@@ -575,7 +1171,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
       next: (d: any) => {
         const nodes = d.rooms.roomConnection.nodes as RoomRef[];
         this.facultyRoomIds.set(nodes.map((r) => r.id));
-        this.mergeRoomOptions(nodes);
+        this.mergeRooms(nodes);
       },
       error: () => {}
     });
@@ -587,14 +1183,10 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    * offer every such room, or opening the page would silently blank the room of an entry it can't
    * name.
    */
-  private mergeRoomOptions(rooms: RoomRef[]) {
-    const byId = new Map<string, Option>();
-    for (const o of this.roomOptions()) byId.set(o.id, o);
-    for (const r of rooms) {
-      if (!r?.id) continue;
-      byId.set(r.id, { id: r.id, label: r.name ? `${r.number} (${r.name})` : r.number });
-    }
-    this.roomOptions.set(Array.from(byId.values()).sort((a, b) => compareUk(a.label, b.label)));
+  private mergeRooms(rooms: RoomRef[]) {
+    const byId = new Map(this.rooms());
+    for (const r of rooms) if (r?.id) byId.set(r.id, r);
+    this.rooms.set(byId);
   }
 
   /**
@@ -624,11 +1216,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   /** End time of a class starting at `startTime` and lasting `durationHours` academic hours,
    *  using the academic_hour_duration_minutes global property (see loadGlobalProperties). */
   private endTimeFor(startTime: string, durationHours: number): string {
-    const [h, m] = startTime.split(':').map(Number);
-    const total = h * 60 + m + durationHours * this.academicHourDurationMinutes();
-    const hh = Math.floor(total / 60) % 24;
-    const mm = total % 60;
-    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    return formatMinutes(parseMinutes(startTime) + durationHours * this.academicHourDurationMinutes());
   }
 
   /**
@@ -641,18 +1229,9 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    * while still picking up a block whose stored entry really did change.
    */
   form(block: Block): BlockForm {
-    const stamp = [block.entryId ?? '', block.dayOfWeek ?? '', block.classStartTimeId ?? '',
-                   block.roomId ?? '', block.weekParity].join('|');
-    const seed = (): BlockForm => ({
-      dayOfWeek: block.dayOfWeek != null ? String(block.dayOfWeek) : '',
-      classStartTimeId: block.classStartTimeId ?? '',
-      roomId: block.roomId ?? '',
-      weekParity: block.weekParity,
-      stamp
-    });
     const existing = this.formState[block.key];
-    if (!existing) return (this.formState[block.key] = seed());
-    if (existing.stamp !== stamp) Object.assign(existing, seed());
+    if (!existing) return (this.formState[block.key] = seedOf(block));
+    if (existing.stamp !== stampOf(block)) Object.assign(existing, seedOf(block));
     return existing;
   }
 
@@ -704,7 +1283,8 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   }
 
   private toSource(w: RawWorkload, course: CourseRef, hourType: string, hours: number): WorkloadSource {
-    const groups = this.academicGroupsFor(w);
+    // Sorted before the names and the ids are taken from it: the two are parallel arrays.
+    const groups = this.academicGroupsFor(w).sort((a, b) => compareUk(a.name, b.name));
     const rooms = this.eligibleRoomsFor(w);
     return {
       workloadId: w.id,
@@ -716,7 +1296,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
       durationHours: w.durationHours,
       classStartTimeSetId: w.classStartTimeSet?.id ?? null,
       classStartTimeSetName: w.classStartTimeSet?.name ?? '',
-      academicGroupNames: groups.map((g) => g.name).sort(compareUk),
+      academicGroupNames: groups.map((g) => g.name),
       academicGroupIds: groups.map((g) => g.id),
       lecturerNames: (w.lecturers ?? []).map((l) => this.lecturerName(l)),
       lecturerIds: (w.lecturers ?? []).map((l) => l.id),
@@ -864,24 +1444,19 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     return this.blocks().filter((b) => b.dayOfWeek == null).length;
   }
 
-  hourTypeLabel(v: string): string {
-    return this.HOUR_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v;
-  }
-
   groupNames(b: Block): string {
     return b.academicGroupNames.join(', ') || '—';
   }
 
-  /**
-   * The block's lecturers as ids and names, so the header can link each to their own page.
-   * `lecturerNames` and `lecturerIds` are parallel arrays built together in {@link toSource}.
-   */
-  lecturerRefs(b: Block): { id: string; name: string }[] {
-    return b.lecturerIds.map((id, i) => ({ id, name: b.lecturerNames[i] ?? '' }));
-  }
-
   lecturerNamesLabel(b: Block): string {
     return b.lecturerNames.join(', ') || '—';
+  }
+
+  /** Naming the bells helps only where classes run on more than one set of them. */
+  severalBells = computed(() => new Set(this.blocks().map((b) => b.classStartTimeSetId)).size > 1);
+
+  roomNumber(id: string): string {
+    return this.rooms().get(id)?.number ?? '…';
   }
 
   /**
@@ -925,43 +1500,139 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
    * says so, which is the state the card's red tint is already about.
    */
   scheduledLabel(block: Block): string {
-    if (block.dayOfWeek == null) return 'Не заплановано';
-    const start = block.classStartTimeId ? this.classStartTimeStarts().get(block.classStartTimeId) ?? '' : '';
-    const span = start ? `${start}–${this.endTimeFor(start, block.durationHours)}` : '';
-    const place = this.isInRoom(block)
-      ? this.roomOptions().find((o) => o.id === block.roomId)?.label ?? ''
-      : this.placeLabel(block);
-    const parity = block.isBiweekly
-      ? this.BIWEEKLY_PARITY_OPTIONS.find((o) => o.id === block.weekParity)?.label ?? ''
-      : '';
-    return [this.dayLabel(block.dayOfWeek), span, place, parity].filter(Boolean).join(' · ');
+    const stored = this.storedPlacement(block);
+    return stored ? this.placementLabel(block, stored) : 'Не заплановано';
   }
 
-  save(block: Block) {
-    const f = this.form(block);
-    if (!this.canSave(block)) return;
-    const input = {
-      dayOfWeek: Number(f.dayOfWeek),
-      weekParity: block.isBiweekly ? f.weekParity : 'WEEKLY',
-      workloadId: block.workloadId,
-      classStartTimeId: f.classStartTimeId,
-      // NULL rather than whatever the form last held: a class not held in a room must not carry
-      // one, and the field is not offered for it in the first place.
-      roomId: this.isInRoom(block) ? f.roomId : null
-    };
+  /** The same sentence for a placement that is only proposed. */
+  placementLabel(block: Block, p: SolverPlacement): string {
+    const start = this.classStartTimeStarts().get(p.classStartTimeId) ?? '';
+    const span = start ? `${start}–${this.endTimeFor(start, block.durationHours)}` : '';
+    const place = !this.isInRoom(block) ? this.placeLabel(block)
+      : p.roomId ? `ауд. ${this.rooms().get(p.roomId)?.number ?? '—'}` : '';
+    const parity = block.isBiweekly
+      ? this.BIWEEKLY_PARITY_OPTIONS.find((o) => o.id === p.weekParity)?.label.toLowerCase() ?? '' : '';
+    return [this.dayLabel(p.dayOfWeek), span, place, parity].filter(Boolean).join(' · ');
+  }
+
+  // ── Writing ───────────────────────────────────────────────────────────────
+
+  /** One write at a time: the second click of a double click must not store a second row. */
+  busy = signal(false);
+  toast = signal<{ text: string; undo: boolean; key: string } | null>(null);
+  private toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private say(text: string, undo = false, key = '') {
+    clearTimeout(this.toastTimer);
+    this.toast.set({ text, undo, key });
+    this.toastTimer = setTimeout(() => this.toast.set(null), TOAST_MS);
+  }
+
+  private async guarded(work: () => Promise<void>): Promise<boolean> {
+    if (this.busy()) return false;
+    this.busy.set(true);
     this.actionError.set('');
+    try {
+      await work();
+      return true;
+    } catch (e) {
+      this.actionError.set(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  save(block: Block): Promise<boolean> {
+    const p = this.canSave(block) ? this.draftPlacement(block) : null;
+    return p ? this.store(block, p) : Promise.resolve(false);
+  }
+
+  /** Stores one class at one placement and says so; the card, the week and the counts follow at once. */
+  private store(block: Block, placement: SolverPlacement): Promise<boolean> {
+    if (!this.canEdit()) return Promise.resolve(false);
+    return this.guarded(async () => {
+      const undo: UndoEntry = { label: `«${block.courseName}»`, steps: [] };
+      await this.writeRow(block, placement, undo);
+      this.remember(undo);
+      this.say(`«${block.courseName}» — ${this.placementLabel(block, placement)}`, true, block.key);
+    });
+  }
+
+  /** Several classes moved as one act, undone as one act. */
+  private move(items: { block: Block; placement: SolverPlacement }[], label: string): Promise<boolean> {
+    return this.guarded(async () => {
+      const undo: UndoEntry = { label, steps: [] };
+      try {
+        for (const i of items) await this.writeRow(i.block, i.placement, undo);
+      } finally {
+        this.remember(undo);
+      }
+      this.say(`Збережено: ${label}`, true);
+    });
+  }
+
+  /**
+   * Creates or updates one `timetable_entries` row and puts the answer into the loaded data. Reading the
+   * whole faculty back after every class took longer than placing one did.
+   */
+  private async writeRow(block: Block, placement: SolverPlacement, undo: UndoEntry) {
+    const input = this.entryInput(block, placement);
     const op = block.entryId ? 'updateTimetableEntry' : 'createTimetableEntry';
     const q = block.entryId
       ? `mutation($id: ID!, $input: TimetableEntryInputPayload!) { timetableEntries { ${op}(id: $id, timetableEntry: $input) { isSuccess errorStatus } } }`
-      : `mutation($input: TimetableEntryInputPayload!) { timetableEntries { ${op}(timetableEntry: $input) { isSuccess errorStatus } } }`;
-    this.gql.request(q, block.entryId ? { id: block.entryId, input } : { input }).subscribe({
-      next: (d: any) => {
-        const res = d.timetableEntries[op];
-        if (res.isSuccess) this.reloadItems();
-        else this.actionError.set(res.errorStatus || 'Помилка операції');
-      },
-      error: (e) => this.actionError.set(e.message)
-    });
+      : `mutation($input: TimetableEntryInputPayload!) { timetableEntries { ${op}(timetableEntry: $input) { isSuccess errorStatus data { id } } } }`;
+    const d = await this.request(q, block.entryId ? { id: block.entryId, input } : { input });
+    const res = d.timetableEntries[op];
+    if (!res.isSuccess) throw new Error(mutationError(res.errorStatus, 'Помилка операції'));
+    const id = block.entryId ?? res.data.id;
+    undo.steps.push({ workloadId: block.workloadId, entryId: id, was: this.storedPlacement(block), deleted: false });
+    // A stored class takes the first free position of its workload, which need not be the card it was
+    // saved from — the draft has done its work either way, and would otherwise reappear on that card.
+    delete this.formState[block.key];
+    this.patchRow(block.workloadId, id, placement);
+    this.touch();
+  }
+
+  private async deleteRow(block: Block, undo: UndoEntry) {
+    const was = this.storedPlacement(block);
+    await this.deleteById(block.entryId!);
+    undo.steps.push({ workloadId: block.workloadId, entryId: block.entryId!, was, deleted: true });
+    delete this.formState[block.key];
+    this.patchRow(block.workloadId, block.entryId!, null);
+    this.touch();
+  }
+
+  private async deleteById(id: string) {
+    const d = await this.request(`mutation($id: ID!) { timetableEntries { deleteTimetableEntry(id: $id) { isSuccess errorStatus } } }`, { id });
+    const res = d.timetableEntries.deleteTimetableEntry;
+    if (!res.isSuccess) throw new Error(mutationError(res.errorStatus, 'Помилка видалення'));
+  }
+
+  /** Replaces, adds or (with null) removes one stored class in the data the blocks are built from. */
+  private patchRow(workloadId: string, entryId: string, p: SolverPlacement | null) {
+    const time = p && this.classStartTimes().find((t) => t.id === p.classStartTimeId);
+    const entry: RawEntry | null = p && time ? {
+      id: entryId, dayOfWeek: p.dayOfWeek, weekParity: p.weekParity,
+      classStartTime: { id: time.id, ordinal: time.ordinal, startTime: time.startTime },
+      room: p.roomId ? { id: p.roomId, number: this.rooms().get(p.roomId)?.number ?? '' } : null
+    } : null;
+    const patch = <T extends { workloads: RawWorkload[] }>(items: T[]): T[] => items.map((item) =>
+      !item.workloads?.some((w) => w.id === workloadId) ? item : {
+        ...item,
+        workloads: item.workloads.map((w) => {
+          if (w.id !== workloadId) return w;
+          const old = w.timetableEntries ?? [];
+          const known = old.some((e) => e.id === entryId);
+          return {
+            ...w,
+            timetableEntries: !entry ? old.filter((e) => e.id !== entryId)
+              : known ? old.map((e) => (e.id === entryId ? entry : e)) : [...old, entry]
+          };
+        })
+      });
+    this.wciItems.update(patch);
+    this.combinedItems.update(patch);
   }
 
   remove(block: Block) {
@@ -969,23 +1640,83 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     // Taking a class out of the розклад deletes its row rather than blanking it, so it asks for
     // «Повний доступ» — a деканат trusted to move a пара is not thereby trusted to unschedule it.
     if (!this.canDelete()) {
-      this.actionError.set('Скасування заняття потребує рівня доступу «Повний доступ» до факультету.');
+      this.actionError.set('Зняття заняття з розкладу потребує рівня доступу «Повний доступ» до факультету.');
       return;
     }
-    this.actionError.set('');
-    const q = `mutation($id: ID!) { timetableEntries { deleteTimetableEntry(id: $id) { isSuccess errorStatus } } }`;
-    this.gql.request(q, { id: block.entryId }).subscribe({
-      next: (d: any) => {
-        const res = d.timetableEntries.deleteTimetableEntry;
-        if (res.isSuccess) this.reloadItems();
-        else this.actionError.set(res.errorStatus || 'Помилка видалення');
-      },
-      error: (e) => this.actionError.set(e.message)
+    void this.guarded(async () => {
+      const undo: UndoEntry = { label: `«${block.courseName}»`, steps: [] };
+      await this.deleteRow(block, undo);
+      this.remember(undo);
+      this.say(`«${block.courseName}» знято з розкладу`, true);
     });
   }
 
   private reloadItems() {
-    this.loadItems();
+    void this.loadItems();
+  }
+
+  // ── Undo ──────────────────────────────────────────────────────────────────
+
+  /** What was done on this page, latest last. It lives as long as the page: another person's edits do not
+   *  wait, and a list that outlived a reload would put back things nobody remembers. */
+  history = signal<UndoEntry[]>([]);
+  lastDone = computed(() => this.history().at(-1) ?? null);
+  /** Taking back a class that was not there before deletes its row, which is a level of its own. */
+  canUndo = computed(() => !!this.lastDone() && this.canEdit() && (this.canDelete() || this.lastDone()!.steps.every((s) => s.was)));
+  /** A deleted row comes back under a new id; anything older that names the old one is led here. */
+  private reborn = new Map<string, string>();
+
+  private remember(entry: UndoEntry) {
+    if (entry.steps.length) this.history.update((h) => [...h, entry].slice(-50));
+  }
+
+  async undo() {
+    const last = this.lastDone();
+    if (!last || !this.canEdit()) return;
+    if (!this.canUndo()) {
+      this.actionError.set('Щоб скасувати додавання заняття, потрібен рівень доступу «Повний доступ» до факультету.');
+      return;
+    }
+    await this.guarded(async () => {
+      const left = [...last.steps];
+      try {
+        while (left.length) {
+          await this.takeBack(left.at(-1)!);
+          left.pop();
+        }
+      } finally {
+        this.history.update((h) => [...h.slice(0, -1), ...(left.length ? [{ ...last, steps: left }] : [])]);
+        this.touch();
+      }
+      this.say(`Скасовано: ${last.label}`);
+    });
+  }
+
+  private async takeBack(s: UndoStep) {
+    const id = this.reborn.get(s.entryId) ?? s.entryId;
+    if (!s.was) {
+      await this.deleteById(id);
+      this.patchRow(s.workloadId, id, null);
+      return;
+    }
+    const input = { ...s.was, workloadId: s.workloadId };
+    const op = s.deleted ? 'createTimetableEntry' : 'updateTimetableEntry';
+    const d = s.deleted
+      ? await this.request(`mutation($input: TimetableEntryInputPayload!) { timetableEntries { createTimetableEntry(timetableEntry: $input) { isSuccess errorStatus data { id } } } }`, { input })
+      : await this.request(`mutation($id: ID!, $input: TimetableEntryInputPayload!) { timetableEntries { updateTimetableEntry(id: $id, timetableEntry: $input) { isSuccess errorStatus } } }`, { id, input });
+    const res = d.timetableEntries[op];
+    if (!res.isSuccess) throw new Error(mutationError(res.errorStatus, 'Помилка операції'));
+    if (s.deleted) this.reborn.set(s.entryId, res.data.id);
+    this.patchRow(s.workloadId, s.deleted ? res.data.id : id, s.was);
+  }
+
+  onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && this.pickerKey() && !this.busy()) { this.pickerKey.set(null); return; }
+    const typing = (e.target as HTMLElement | null)?.closest?.('input, textarea, select');
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ' && !typing && !this.pickerKey() && !this.genOpen()) {
+      e.preventDefault();
+      void this.undo();
+    }
   }
 
   // ── Automatic generation ──────────────────────────────────────────────────
@@ -997,6 +1728,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   /** Blocks the generator is allowed to move, given the chosen mode. */
   private targetBlocks(mode: GenerationMode): Block[] {
     const all = this.blocks();
+    if (mode === 'selected') return all.filter((b) => this.selection().has(b.key));
     return mode === 'all' ? all : all.filter((b) => b.entryId == null);
   }
 
@@ -1008,7 +1740,12 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     this.genMode.set(mode);
   }
 
-  async generate() {
+  /** The selection's own run: the ticked classes are moved, the rest of the timetable stands. */
+  improveSelected() {
+    void this.generate('selected');
+  }
+
+  async generate(mode: GenerationMode = this.genMode()) {
     // Without this, closing the modal and starting again would queue a second `solve` behind a
     // still-running first one, and the *old* result would arrive first and be planned against the
     // new block list.
@@ -1018,12 +1755,14 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     // the schedule would end at a button that cannot be pressed, which is worse than not offering
     // the search. The panel is not drawn without EDIT either.
     if (!this.canEdit()) return;
-    if (this.generatableCount() === 0) return;
+    if (this.targetBlocks(mode).length === 0) return;
+    this.runMode.set(mode);
     this.genBusy = true;
     this.cancelRequested = false;
     this.genError.set('');
     this.genResult.set(null);
     this.genPlan.set(null);
+    this.genImpact.set(null);
     this.genProgress.set(null);
     this.genSnapshot = null;
     this.applyDone.set(0);
@@ -1044,192 +1783,42 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   }
 
   /**
-   * Collects everything the solver needs, in four requests:
+   * Everything the solver needs: the blocks, bells and settings already in memory, and
+   * {@link loadSurroundings} — the constraints, the buildings, and the classes other faculties hold with
+   * the same people and in the same rooms — read again now, because a run started from an hour-old page
+   * would otherwise schedule into what somebody has since taken.
    *
-   *  1. the scheduling constraints of every lecturer, academic group and room of this faculty;
-   *  2. the same for the handful of lecturers / groups / rooms a workload reaches outside it —
-   *     a lecturer of another department teaching for us, a room belonging to another faculty;
-   *  3. the current timetable of those rooms, lecturers and groups, whoever owns the classes;
-   *  4. (already in memory) the blocks, bells and global properties the page is built on.
-   *
-   * Step 3 is what makes cross-faculty scheduling correct: a room of ours also hosts other
-   * faculties' classes, our lecturers also teach their degreePrograms, and our groups are also taught
-   * by their departments. Those entries are loaded as *immovable* — the generator schedules around
-   * them and never rewrites them.
+   * Those outside classes are what makes this correct inside a shared university: they are loaded as
+   * *immovable*, so the generator schedules around them and never rewrites them.
    */
   private async buildProblem(): Promise<SolverProblem> {
-    const mode = this.genMode();
+    const mode = this.runMode();
     const all = this.blocks();
     const target = new Set(this.targetBlocks(mode).map((b) => b.key));
     this.pendingBlocks = all;
 
-    const lecturerIds = new Set<string>();
-    const groupIds = new Set<string>();
-    const roomIds = new Set<string>(this.facultyRoomIds());
-    const workloadIds = new Set<string>();
-    /**
-     * Every shared place any class of this run is held in — ours from the blocks below, other
-     * faculties' from the entries loaded as obstacles. The solver needs each one's capacity and
-     * building, and an external class in «Спортивні зали» counts against the same ceiling ours do.
-     */
-    const abstractRooms = new Map<string, SolverAbstractRoom>();
-    const noteAbstractRoom = (a: AbstractRoomRef | null | undefined) => {
-      if (!a?.id || abstractRooms.has(a.id)) return;
-      abstractRooms.set(a.id, {
-        id: a.id,
-        name: a.name ?? '',
-        capacity: a.capacity ?? null,
-        buildingId: a.building?.id ?? null
-      });
-    };
-    for (const b of all) {
-      b.lecturerIds.forEach((id) => lecturerIds.add(id));
-      b.academicGroupIds.forEach((id) => groupIds.add(id));
-      b.roomIds.forEach((id) => roomIds.add(id));
-      if (b.roomId) roomIds.add(b.roomId);
-      noteAbstractRoom(b.abstractRoom);
-      workloadIds.add(b.workloadId);
-    }
+    this.genLoadingStep.set('Читаємо обмеження та поточний розклад спільних аудиторій, викладачів і груп…');
+    const around = await this.readSurroundings();
+    this.surroundings.set(around);
 
-    this.genLoadingStep.set('Читаємо обмеження розкладу факультету…');
-    const scoped = await this.request(`query($facultyId: ID, $limit: Int!, $travelLimit: Int!, $offset: Int!) {
-      lecturers { lecturerConnection(limit: $limit, facultyId: $facultyId) { nodes {
-        id timetableConstraints { constraintType dayOfWeek constraintValue } } } }
-      academicGroups { academicGroupConnection(limit: $limit, facultyId: $facultyId) { nodes {
-        id timetableConstraints { constraintType dayOfWeek constraintValue } } } }
-      rooms { roomConnection(limit: $limit, facultyId: $facultyId) { nodes {
-        id number name building { id }
-        timetableConstraints { constraintType dayOfWeek constraintValue } } } }
-      buildingTravelTimes { buildingTravelTimeConnection(limit: $travelLimit, offset: $offset) { nodes {
-        minutes fromBuilding { id } toBuilding { id } } } }
-    }`, { facultyId: this.facultyId, limit: 2000, travelLimit: 5000, offset: 0 });
+    // «Не змінювати аудиторії» narrows a class to the room it is in; one with no room yet still needs any.
+    const roomsFor = (b: Block) =>
+      mode === 'selected' && this.keepRooms() && target.has(b.key) && b.roomId ? [b.roomId] : b.roomIds;
 
-    const lecturerConstraints = new Map<string, SolverConstraint[]>();
-    const groupConstraints = new Map<string, SolverConstraint[]>();
-    const roomConstraints = new Map<string, SolverConstraint[]>();
-    // Where each room is, and how long it takes to get between two of those places. A room with no
-    // building contributes nothing — see the solver's `roomBuilding`, which reads absence as
-    // "no journey" rather than inventing one.
-    const roomBuilding = new Map<string, string>();
-    const buildingTravel = new Map<string, number>();
-    for (const t of scoped.buildingTravelTimes?.buildingTravelTimeConnection?.nodes ?? []) {
-      const from = t.fromBuilding?.id, to = t.toBuilding?.id;
-      if (from && to && t.minutes != null) buildingTravel.set(`${from}>${to}`, t.minutes);
-    }
-    const known = { lecturer: new Set<string>(), group: new Set<string>(), room: new Set<string>() };
-
-    for (const n of scoped.lecturers.lecturerConnection.nodes) {
-      known.lecturer.add(n.id);
-      lecturerConstraints.set(n.id, toConstraints(n.timetableConstraints));
-    }
-    for (const n of scoped.academicGroups.academicGroupConnection.nodes) {
-      known.group.add(n.id);
-      groupConstraints.set(n.id, toConstraints(n.timetableConstraints));
-    }
-    const scopedRooms: RoomRef[] = scoped.rooms.roomConnection.nodes;
-    for (const n of scoped.rooms.roomConnection.nodes) {
-      known.room.add(n.id);
-      roomConstraints.set(n.id, toConstraints(n.timetableConstraints));
-      if (n.building?.id) roomBuilding.set(String(n.id), String(n.building.id));
-    }
-    this.mergeRoomOptions(scopedRooms);
-
-    // A workload may reach outside this faculty — its lecturer may sit in another department, its
-    // room may belong to another faculty, its groups may study on another one's degreeProgram. Those
-    // few are fetched by id rather than by widening the connections above to the whole university.
-    const extraLecturers = [...lecturerIds].filter((id) => !known.lecturer.has(id));
-    const extraGroups = [...groupIds].filter((id) => !known.group.has(id));
-    const extraRooms = [...roomIds].filter((id) => !known.room.has(id));
-    if (extraLecturers.length || extraGroups.length || extraRooms.length) {
-      this.genLoadingStep.set('Читаємо обмеження для викладачів, груп та аудиторій інших факультетів…');
-      const RULES = 'timetableConstraints { constraintType dayOfWeek constraintValue }';
-      const v = new GqlVars();
-      const sections = [
-        extraLecturers.length
-          ? `lecturers { ${extraLecturers.map((id, i) => `l${i}: lecturer(id: ${v.ref(`lecturer${i}`, 'ID!', id)}) { id ${RULES} }`).join('\n')} }` : '',
-        extraGroups.length
-          ? `academicGroups { ${extraGroups.map((id, i) => `g${i}: academicGroup(id: ${v.ref(`group${i}`, 'ID!', id)}) { id ${RULES} }`).join('\n')} }` : '',
-        extraRooms.length
-          ? `rooms { ${extraRooms.map((id, i) => `r${i}: room(id: ${v.ref(`room${i}`, 'ID!', id)}) { id number name building { id } ${RULES} }`).join('\n')} }` : ''
-      ].filter(Boolean).join('\n');
-
-      const extra = await this.request(`${v.declaration()}{ ${sections} }`, v.values);
-      const extraRoomRefs: RoomRef[] = [];
-      extraLecturers.forEach((id, i) => {
-        const n = extra.lecturers?.[`l${i}`];
-        if (n) lecturerConstraints.set(id, toConstraints(n.timetableConstraints));
-      });
-      extraGroups.forEach((id, i) => {
-        const n = extra.academicGroups?.[`g${i}`];
-        if (n) groupConstraints.set(id, toConstraints(n.timetableConstraints));
-      });
-      extraRooms.forEach((id, i) => {
-        const n = extra.rooms?.[`r${i}`];
-        if (!n) return;
-        roomConstraints.set(id, toConstraints(n.timetableConstraints));
-        if (n.building?.id) roomBuilding.set(String(id), String(n.building.id));
-        extraRoomRefs.push(n);
-      });
-      this.mergeRoomOptions(extraRoomRefs);
-    }
-
-    this.genLoadingStep.set('Читаємо поточний розклад спільних аудиторій, викладачів і груп…');
-    const shared = await this.request(`query($parity: String, $roomIds: [ID!], $lecturerIds: [ID!], $groupIds: [ID!], $limit: Int!) {
-      timetableEntries {
-        byRoom: timetableEntryConnection(limit: $limit, semesterParity: $parity, roomIds: $roomIds) { ${EXTERNAL_ENTRY_SELECTION} }
-        byLecturer: timetableEntryConnection(limit: $limit, semesterParity: $parity, lecturerIds: $lecturerIds) { ${EXTERNAL_ENTRY_SELECTION} }
-        byGroup: timetableEntryConnection(limit: $limit, semesterParity: $parity, academicGroupIds: $groupIds) { ${EXTERNAL_ENTRY_SELECTION} }
-      }
-    }`, {
-      limit: 5000, parity: this.selectedSemesterParity(),
-      roomIds: [...roomIds],
-      lecturerIds: [...lecturerIds],
-      groupIds: [...groupIds]
-    });
-
-    const fixedById = new Map<string, SolverFixedEntry>();
-    for (const slice of ['byRoom', 'byLecturer', 'byGroup']) {
-      for (const n of shared.timetableEntries[slice].nodes as any[]) {
-        // Our own classes are represented as requirements, not as fixed obstacles — otherwise a
-        // rescheduled class would be asked to avoid the slot it is being moved out of.
-        if (workloadIds.has(n.workload?.id)) continue;
-        if (fixedById.has(n.id)) continue;
-        // A map rather than a set: the students are wanted too, and only deduplicated by group id
-        // — a combined group repeating one of the workload's own groups must not count twice.
-        const groups = new Map<string, number>();
-        for (const g of n.workload?.academicGroups ?? []) groups.set(g.id, g.studentsCount ?? 0);
-        for (const cg of n.workload?.combinedGroups ?? []) {
-          for (const g of cg.academicGroups ?? []) groups.set(g.id, g.studentsCount ?? 0);
-        }
-        const abstractRoom = (n.workload?.abstractRooms ?? [])[0] ?? null;
-        noteAbstractRoom(abstractRoom);
-        fixedById.set(n.id, {
-          id: n.id,
-          dayOfWeek: n.dayOfWeek,
-          weekParity: n.weekParity,
-          startTime: n.classStartTime?.startTime ?? '',
-          durationHours: n.workload?.durationHours ?? 2,
-          lecturerIds: (n.workload?.lecturers ?? []).map((l: any) => l.id),
-          groupIds: [...groups.keys()],
-          roomId: n.room?.id ?? null,
-          abstractRoomId: abstractRoom?.id ?? null,
-          isOnline: !!n.workload?.onlineClass,
-          studentsCount: [...groups.values()].reduce((a, b) => a + b, 0)
-        });
-      }
-    }
-
-    const requirements: SolverRequirement[] = all.map((b) => ({
+    // `locked` keeps a class where it is, which says nothing about one that is nowhere: the solver would
+    // place it. Outside the selection such a class is simply not part of the problem.
+    const taking = all.filter((b) => target.has(b.key) || this.storedPlacement(b));
+    const requirements: SolverRequirement[] = taking.map((b) => ({
       key: b.key,
       workloadId: b.workloadId,
       entryId: b.entryId,
       courseName: b.courseLabel,
-      hourType: this.hourTypeLabel(b.hourType),
+      hourType: hourTypeLabel(b.hourType),
       durationHours: b.durationHours,
       classStartTimeSetId: b.classStartTimeSetId ?? '',
       lecturerIds: b.lecturerIds,
       groupIds: b.academicGroupIds,
-      roomIds: b.roomIds,
+      roomIds: roomsFor(b),
       abstractRoomId: b.abstractRoom?.id ?? null,
       isOnline: b.isOnline,
       studentsCount: b.studentsCount,
@@ -1250,17 +1839,17 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
 
     return {
       requirements,
-      fixedEntries: [...fixedById.values()],
+      fixedEntries: around.external,
       classTimes: this.classStartTimes(),
       rooms: this.facultyRoomIds(),
       academicHourMinutes: this.academicHourDurationMinutes(),
-      days: WORKING_DAYS,
-      lecturerConstraints,
-      groupConstraints,
-      roomConstraints,
-      roomBuilding,
-      buildingTravel,
-      abstractRooms: [...abstractRooms.values()],
+      days: mode === 'selected' && this.spareSaturday() ? WORKING_DAYS.filter((d) => d < 6) : WORKING_DAYS,
+      lecturerConstraints: around.lecturerConstraints,
+      groupConstraints: around.groupConstraints,
+      roomConstraints: around.roomConstraints,
+      roomBuilding: around.roomBuilding,
+      buildingTravel: around.buildingTravel,
+      abstractRooms: around.abstractRooms,
       abstractRoomTravelMinutes: this.abstractRoomTravelMinutes(),
       universityCommuteMinutes: this.universityCommuteMinutes()
     };
@@ -1283,9 +1872,19 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     }
   }
 
+  /**
+   * How long this run may search. The panel asks; a selection does not, because a handful of classes in a
+   * timetable that stands still is a small problem and the right figure follows from its size.
+   */
+  runBudget(): number {
+    if (this.runMode() !== 'selected') return Number(this.genBudget()) || 30_000;
+    const n = this.selection().size;
+    return n <= 15 ? 3_000 : n <= 60 ? 8_000 : n <= 200 ? 20_000 : 45_000;
+  }
+
   /** Only what the panel decides; everything else comes from the solver's own DEFAULT_OPTIONS. */
   private solverOptions(): Partial<SolverOptions> {
-    return { timeLimitMs: Number(this.genBudget()) || 30_000 };
+    return { timeLimitMs: this.runBudget() };
   }
 
   private async runSolver(problem: SolverProblem) {
@@ -1438,9 +2037,91 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   private onSolved(result: SolverResult) {
     if (!this.genBusy) return;
     this.genBusy = false;
+    this.present(result);
+  }
+
+  /** Shows what a run came to, whether it finished or was stopped. */
+  private present(result: SolverResult) {
+    const board = this.board();
+    const plan = this.buildPlan(result);
+    if (board) {
+      if (this.runMode() === 'selected') this.keepWhatHelps(plan, board);
+      const unplacedBefore = this.pendingBlocks.filter((b) => b.dayOfWeek == null).length;
+      this.genImpact.set({
+        before: board.measure(),
+        after: board.with(this.planChanges(plan)).measure(),
+        unplacedBefore,
+        unplacedAfter: unplacedBefore - plan.creates.length
+      });
+    }
     this.genResult.set(result);
-    this.genPlan.set(this.buildPlan(result));
+    this.genPlan.set(plan);
     this.genStage.set('preview');
+  }
+
+  private planChanges(plan: Plan): Map<string, BoardPlacement | null> {
+    return new Map([...plan.creates, ...plan.updates].map((c) => [c.block.key, this.toBoardPlacement(c.placement)]));
+  }
+
+  /**
+   * Drops every move the result does not need.
+   *
+   * The search is indifferent to where a class was, so asked to improve ten it will happily move all ten
+   * to gain what moving two gains. Somebody who ticked ten classes did not ask for that: each move here is
+   * taken back in turn, and stays back unless the timetable is worse for it. If what remains is no better
+   * than the timetable as it stands, nothing is proposed at all.
+   */
+  private keepWhatHelps(plan: Plan, board: TimetableBoard) {
+    const cost = (b: TimetableBoard) => {
+      const m = b.measure();
+      return 1000 * this.hardTotal(m) + 6 * m.mixedOnlineDays + 4 * m.groupWindows + m.lecturerWindows;
+    };
+    const changes = this.planChanges(plan);
+    let best = cost(board.with(changes));
+    // Each trial weighs the whole faculty again, about ten milliseconds of it. A few hundred moves would
+    // hold the page for seconds, and by then nobody is counting which of them were strictly needed.
+    const until = Date.now() + 1500;
+    for (let pass = 0, moved = true; moved && pass < 4; pass++) {
+      moved = false;
+      for (const u of [...plan.updates]) {
+        if (Date.now() > until) break;
+        const without = new Map(changes);
+        without.delete(u.block.key);
+        const c = cost(board.with(without));
+        if (c > best) continue;
+        best = c;
+        changes.delete(u.block.key);
+        plan.updates = plan.updates.filter((x) => x !== u);
+        plan.unchanged++;
+        moved = true;
+      }
+    }
+    if (!plan.creates.length && plan.updates.length && best >= cost(board)) {
+      plan.unchanged += plan.updates.length;
+      plan.updates = [];
+    }
+  }
+
+  /** The plan's worth as lines a person can compare: what is wrong now, and what will be. */
+  impactLines(im: PlanImpact): { label: string; before: number; after: number }[] {
+    const { before: a, after: b } = im;
+    return [
+      { label: 'Не заплановано занять', before: im.unplacedBefore, after: im.unplacedAfter },
+      { label: 'Накладки викладачів, груп та аудиторій', before: a.lecturerConflicts + a.groupConflicts + a.roomConflicts,
+        after: b.lecturerConflicts + b.groupConflicts + b.roomConflicts },
+      { label: 'Інші порушення: переходи, місткість, обмеження',
+        before: a.groupTravel + a.lecturerTravel + a.abstractRoomOverflow + a.brokenRules,
+        after: b.groupTravel + b.lecturerTravel + b.abstractRoomOverflow + b.brokenRules },
+      { label: 'Вікна груп', before: a.groupWindows, after: b.groupWindows },
+      { label: 'Вікна викладачів', before: a.lecturerWindows, after: b.lecturerWindows },
+      { label: 'Дні, де змішані онлайн та аудиторія', before: a.mixedOnlineDays, after: b.mixedOnlineDays }
+    ].filter((l) => l.before || l.after);
+  }
+
+  /** What makes a timetable impossible to follow, summed — the solver's six terms and the broken rules. */
+  hardTotal(m: BoardMeasure): number {
+    return m.lecturerConflicts + m.groupConflicts + m.roomConflicts + m.groupTravel + m.lecturerTravel
+      + m.abstractRoomOverflow + m.brokenRules;
   }
 
   /** Turns the solver's assignments into the exact set of writes they imply. */
@@ -1529,9 +2210,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
       elapsedMs: p.elapsedMs,
       history: []
     };
-    this.genResult.set(partial);
-    this.genPlan.set(this.buildPlan(partial));
-    this.genStage.set('preview');
+    this.present(partial);
   }
 
   closeGeneration() {
@@ -1559,18 +2238,25 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     this.applyDone.set(0);
     this.genStage.set('applying');
     this.genError.set('');
+    // Filled as rows are written, so a run that fails half-way can still be taken back.
+    const undo: UndoEntry = {
+      label: `${this.runMode() === 'selected' ? 'покращення вибраних' : 'згенерований розклад'} (${total})`, steps: []
+    };
 
     try {
       // Moves before additions: an update frees the slot it leaves, so a class created into that
       // slot never briefly shares it with the class being moved out of it.
-      await this.applyUpdates(plan.updates);
-      await this.applyCreates(plan.creates);
+      await this.applyUpdates(plan.updates, undo);
+      await this.applyCreates(plan.creates, undo);
       this.genStage.set('done');
+      if (this.runMode() === 'selected') this.selection.set(new Set());
       this.reloadItems();
     } catch (e) {
       this.genError.set(e instanceof Error ? e.message : String(e));
       this.genStage.set('error');
       this.reloadItems();
+    } finally {
+      this.remember(undo);
     }
   }
 
@@ -1591,20 +2277,24 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
     };
   }
 
-  private async applyCreates(items: { block: Block; placement: SolverPlacement }[]) {
+  private async applyCreates(items: { block: Block; placement: SolverPlacement }[], undo: UndoEntry) {
     for (let from = 0; from < items.length; from += APPLY_BATCH) {
       const chunk = items.slice(from, from + APPLY_BATCH);
       const args = chunk.map((_, i) => `$i${i}: TimetableEntryInputPayload!`).join(', ');
-      const fields = chunk.map((_, i) => `m${i}: createTimetableEntry(timetableEntry: $i${i}) { isSuccess errorStatus }`).join('\n');
+      const fields = chunk.map((_, i) => `m${i}: createTimetableEntry(timetableEntry: $i${i}) { isSuccess errorStatus data { id } }`).join('\n');
       const vars: Record<string, any> = {};
       chunk.forEach((c, i) => { vars[`i${i}`] = this.entryInput(c.block, c.placement); });
       const d = await this.request(`mutation(${args}) { timetableEntries { ${fields} } }`, vars);
+      chunk.forEach((c, i) => {
+        const id = d.timetableEntries[`m${i}`]?.data?.id;
+        if (id) undo.steps.push({ workloadId: c.block.workloadId, entryId: id, was: null, deleted: false });
+      });
       this.checkBatch(d.timetableEntries, chunk.length, 'створення');
       this.applyDone.update((n) => n + chunk.length);
     }
   }
 
-  private async applyUpdates(items: { block: Block; placement: SolverPlacement }[]) {
+  private async applyUpdates(items: { block: Block; placement: SolverPlacement }[], undo: UndoEntry) {
     for (let from = 0; from < items.length; from += APPLY_BATCH) {
       const chunk = items.slice(from, from + APPLY_BATCH);
       const args = chunk.map((_, i) => `$id${i}: ID!, $i${i}: TimetableEntryInputPayload!`).join(', ');
@@ -1615,6 +2305,12 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
         vars[`i${i}`] = this.entryInput(c.block, c.placement);
       });
       const d = await this.request(`mutation(${args}) { timetableEntries { ${fields} } }`, vars);
+      chunk.forEach((c, i) => {
+        if (!d.timetableEntries[`m${i}`]?.isSuccess) return;
+        undo.steps.push({
+          workloadId: c.block.workloadId, entryId: c.block.entryId!, was: this.storedPlacement(c.block), deleted: false
+        });
+      });
       this.checkBatch(d.timetableEntries, chunk.length, 'оновлення');
       this.applyDone.update((n) => n + chunk.length);
     }
@@ -1623,7 +2319,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   private checkBatch(payload: Record<string, { isSuccess: boolean; errorStatus?: string }>, size: number, what: string) {
     for (let i = 0; i < size; i++) {
       const res = payload[`m${i}`];
-      if (res && !res.isSuccess) throw new Error(`Помилка ${what} запису розкладу: ${res.errorStatus || 'невідома помилка'}`);
+      if (res && !res.isSuccess) throw new Error(`Помилка ${what} запису розкладу: ${mutationError(res.errorStatus, 'невідома помилка')}`);
     }
   }
 
@@ -1638,7 +2334,7 @@ export class FacultyTimetableList implements OnInit, OnChanges, OnDestroy {
   progressPercent(): number {
     const p = this.genProgress();
     if (!p) return 0;
-    const byTime = p.elapsedMs / Math.max(1, Number(this.genBudget()));
+    const byTime = p.elapsedMs / Math.max(1, this.runBudget());
     return Math.min(100, Math.round(byTime * 100));
   }
 
@@ -1682,11 +2378,27 @@ const WORKLOAD_SELECTION = `
     room { id number }
   }`;
 
-/** GraphQL constraint rows → the solver's shape. */
-function toConstraints(rows: any[] | null | undefined): SolverConstraint[] {
-  return (rows ?? []).map((c) => ({
-    type: c.constraintType,
-    dayOfWeek: c.dayOfWeek ?? null,
-    value: c.constraintValue ?? ''
-  }));
+const NO_FILTERS: Record<string, null> = { groups: null, lecturers: null, rooms: null, show: null, q: null };
+
+/** «Коркуна Андрій Михайлович» → «Коркуна А. М.» — a message has room for a name, not for a full one. */
+function shortName(full: string): string {
+  const [last, ...rest] = full.split(' ').filter(Boolean);
+  return [last, ...rest.map((n) => `${n[0]}.`)].join(' ');
+}
+
+/** The server state a form was seeded from. */
+function stampOf(b: Block): string {
+  return [b.entryId ?? '', b.dayOfWeek ?? '', b.classStartTimeId ?? '', b.roomId ?? '', b.weekParity].join('|');
+}
+
+function seedOf(b: Block): BlockForm {
+  return {
+    dayOfWeek: b.dayOfWeek != null ? String(b.dayOfWeek) : '', classStartTimeId: b.classStartTimeId ?? '',
+    roomId: b.roomId ?? '', weekParity: b.weekParity, stamp: stampOf(b)
+  };
+}
+
+function sameChoice(a: BlockForm, b: BlockForm): boolean {
+  return a.dayOfWeek === b.dayOfWeek && a.classStartTimeId === b.classStartTimeId
+    && a.roomId === b.roomId && a.weekParity === b.weekParity;
 }

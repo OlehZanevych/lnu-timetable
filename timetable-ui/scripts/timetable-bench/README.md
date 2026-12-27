@@ -78,7 +78,7 @@ anything, and a tight one is what a real faculty has.
 | `build.mjs` | constructs the hidden schedule and derives the raw instance from it |
 | `emit.mjs` | turns that into a `SolverProblem` plus the derived constraints and the reference schedule |
 | `validate.mjs` | **independent** scorer — re-reads a schedule from scratch and counts all nine Π terms |
-| `load-solver.mjs` | loads the solver and the search module it imports from their TypeScript sources |
+| `load-solver.mjs` | loads the solver, and the search and rules modules it imports, from their TypeScript sources |
 | `run.mjs` | runs one solver variant on one instance and scores it |
 | `experiment.mjs` | the full sweep: sizes × instances × repetitions, with every metric |
 | `materialise.mjs` | writes the instances to `instances/` as gzipped JSON |

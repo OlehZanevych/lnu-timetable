@@ -8,6 +8,7 @@ import { AuthService } from './auth.service';
 import { NoAccessCard } from './access-gate';
 import { globalNeed } from './access-need';
 import { allows } from './access-level';
+import { mutationError } from './wording';
 
 /**
  * What is known about a property beyond its name/type/value triple: how to label it, what it is
@@ -329,7 +330,7 @@ export class GlobalPropertiesPage implements OnInit {
         // Refreshing the shared service is what makes a changed limit take effect on the plan
         // screens too, rather than only here.
         if (res.isSuccess) this.settings.refresh();
-        else this.saveError.set(res.errorStatus || 'Помилка операції');
+        else this.saveError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => {
         this.savingName.set(null);

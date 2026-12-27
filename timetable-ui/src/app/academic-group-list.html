@@ -1,7 +1,7 @@
 <div class="page-header">
   <div>
     <h2>Академічні групи</h2>
-    <p class="muted">{{ groups().length }} запис(ів)</p>
+    <p class="muted">{{ groups().length | count: 'запис' : 'записи' : 'записів' }}</p>
   </div>
   @if (canCreate()) {
     <button type="button" (click)="openCreate()">+ Додати</button>

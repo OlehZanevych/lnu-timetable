@@ -1,0 +1,51 @@
+<div class="tw-scroll">
+  <table class="tw-table" [class.dragging]="dragging()">
+    <thead>
+      <tr><th class="tw-time"></th>@for (d of days(); track d.day) { <th>{{ d.label }}</th> }</tr>
+    </thead>
+    <tbody>
+      @for (r of rows(); track r.start) {
+        <tr>
+          <th class="tw-time">{{ formatMinutes(r.start) }}</th>
+          @for (cell of r.cells; track cell.day) {
+            <td [class.gap]="cell.gap && !cell.classes.length" [class.over]="over() === cell.day + ':' + cell.start"
+                [class.t-hard]="target(cell)?.severity === 'hard'" [class.t-soft]="target(cell)?.severity === 'soft'"
+                [class.t-clean]="target(cell) && !target(cell)!.severity"
+                (dragover)="dragOver($event, cell)" (drop)="drop($event, cell)">
+              @if (cell.gap && !cell.classes.length && !dragging()) { <span class="tw-gap">вікно</span> }
+              @for (c of cell.classes; track c.key) {
+                <button type="button" class="tw-class" [class.external]="c.external" [class.hard]="severityOf(c) === 'hard'"
+                        [class.soft]="severityOf(c) === 'soft'" [class.selected]="selected().has(c.key)"
+                        [class.lifted]="dragging() === c.key" [title]="tooltip(c)"
+                        [draggable]="editable() && !c.external" (dragstart)="dragStart($event, c)" (dragend)="dragEnd()"
+                        (click)="click($event, c)">
+                  <b>{{ c.title }}</b>
+                  <span><em>{{ typeMark(c) }}</em>@if (parityMark(c)) { <i>{{ parityMark(c) }}</i> } {{ details(c) }}</span>
+                </button>
+              }
+            </td>
+          }
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>
+
+@if (dragging()) {
+  <p class="tw-hint" [class.hard]="hint()?.severity === 'hard'" [class.soft]="hint()?.severity === 'soft'">
+    @if (hint(); as h) {
+      <strong>{{ h.when }}:</strong>
+      @for (l of h.lines; track $index) { <span>@if (l.who) { <b>{{ l.who }}</b> — }{{ l.text }}@if (!$last) {; }</span> } @empty { без порушень }
+    } @else { Перетягніть заняття на інший час: зелений — без порушень, жовтий — незручно, червоний — з порушеннями. }
+  </p>
+} @else if (waiting().length) {
+  <div class="tw-waiting">
+    <span>Не заплановано ({{ waiting().length }}):</span>
+    @for (c of waiting(); track c.key) {
+      <button type="button" class="tw-class" [class.selected]="selected().has(c.key)" [draggable]="editable()"
+              (dragstart)="dragStart($event, c)" (dragend)="dragEnd()" (click)="click($event, c)">
+        <b>{{ c.title }}</b><span>{{ c.hourType }}@if (details(c)) { · {{ details(c) }} }</span>
+      </button>
+    }
+  </div>
+}

@@ -6,6 +6,9 @@ import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { SearchSelect } from './search-select';
 import { STUDY_FORM_OPTIONS, toOptions } from './entities';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
+import { CountPipe } from './count-pipe';
 
 interface AcademicGroup {
   id: string;
@@ -15,11 +18,16 @@ interface AcademicGroup {
   studentsCount?: number;
 }
 
+const FIELDS: FormFields = {
+  required: { name: 'Назва', courseYear: 'Курс', studyForm: 'Форма навчання' },
+  optional: ['studentsCount'], numbers: ['courseYear', 'studentsCount']
+};
+
 @Component({
   selector: 'app-academic-group-list',
   templateUrl: './academic-group-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect]
+  imports: [FormsModule, RouterLink, SearchSelect, CountPipe]
 })
 export class AcademicGroupList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
@@ -108,20 +116,15 @@ export class AcademicGroupList implements OnInit, OnChanges {
   closeCreate() { this.showCreateForm.set(false); this.createError.set(''); }
 
   saveCreate() {
-    const input: Record<string, any> = {};
+    const { input, problem } = formInput(this.createForm, FIELDS, false);
+    if (problem) { this.createError.set(problem); return; }
     if (this.degreeProgramId) input['degreeProgramId'] = this.degreeProgramId;
-    for (const f of ['name', 'studyForm']) {
-      if (this.createForm[f]) input[f] = this.createForm[f];
-    }
-    for (const f of ['courseYear', 'studentsCount']) {
-      if (this.createForm[f]) input[f] = Number(this.createForm[f]);
-    }
     const q = `mutation($input: AcademicGroupInputPayload!) { academicGroups { createAcademicGroup(academicGroup: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { input }).subscribe({
       next: (d: any) => {
         const res = d.academicGroups.createAcademicGroup;
         if (res.isSuccess) { this.closeCreate(); this.load(); }
-        else this.createError.set(res.errorStatus || 'Помилка операції');
+        else this.createError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.createError.set(e.message)
     });
@@ -145,20 +148,15 @@ export class AcademicGroupList implements OnInit, OnChanges {
   saveEdit() {
     const g = this.editingGroup();
     if (!g) return;
-    const input: Record<string, any> = {};
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
     if (this.degreeProgramId) input['degreeProgramId'] = this.degreeProgramId;
-    for (const f of ['name', 'studyForm']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
-    for (const f of ['courseYear', 'studentsCount']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = Number(this.editForm[f]);
-    }
     const q = `mutation($id: ID!, $input: AcademicGroupInputPayload!) { academicGroups { updateAcademicGroup(id: $id, academicGroup: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: g.id, input }).subscribe({
       next: (d: any) => {
         const res = d.academicGroups.updateAcademicGroup;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

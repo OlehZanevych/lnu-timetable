@@ -12,6 +12,7 @@ import { ChangePasswordPage } from './change-password-page';
 import { AuthService } from './auth.service';
 import { authGuard, adminGuard } from './auth.guard';
 import { kebabCase } from './section-route';
+import { unsavedGuard } from './unsaved-work';
 
 /**
  * Every tabbed drill-down page carries its open tab as one more path segment — `/faculty/3/rooms`,
@@ -83,7 +84,7 @@ const PAGE_ROUTES: Routes = [
   // first time a faculty is opened and nothing after that; leaving it eager costs it to everyone,
   // on every cold load, including the students who only ever read a розклад.
   { path: 'faculty/:id', pathMatch: 'full', redirectTo: '/faculty/:id/info' },
-  { path: 'faculty/:id/:section', canActivate: [authGuard],
+  { path: 'faculty/:id/:section', canActivate: [authGuard], canDeactivate: [unsavedGuard],
     loadComponent: () => import('./faculty-page').then((m) => m.FacultyPage) },
 
   { path: 'building/:id', pathMatch: 'full', redirectTo: '/building/:id/info' },
@@ -94,7 +95,8 @@ const PAGE_ROUTES: Routes = [
     loadComponent: () => import('./department-page').then((m) => m.DepartmentDetailPage) },
 
   { path: 'degree-program/:id', pathMatch: 'full', redirectTo: '/degree-program/:id/info' },
-  { path: 'degree-program/:id/:section', component: DegreeProgramDetailPage, canActivate: [authGuard] },
+  { path: 'degree-program/:id/:section', component: DegreeProgramDetailPage, canActivate: [authGuard],
+    canDeactivate: [unsavedGuard] },
 
   { path: 'academic-group/:id', pathMatch: 'full', redirectTo: '/academic-group/:id/info' },
   { path: 'academic-group/:id/:section', component: AcademicGroupDetailPage, canActivate: [authGuard] },

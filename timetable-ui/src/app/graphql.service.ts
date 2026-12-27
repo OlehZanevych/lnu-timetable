@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable, map } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Observable, catchError, map, throwError } from 'rxjs';
 
 /**
  * A document's variables, collected while the document is being assembled.
@@ -72,6 +72,24 @@ export class GqlVars {
   }
 }
 
+/**
+ * A refusal or a crash, in the reader's language. The service writes both in English — «You must be
+ * signed in to do this.», «INTERNAL_ERROR for 4f1c…» — and marks the first with a code. Anything else
+ * is a malformed query, which only a developer ever sees, so it is passed on as it came.
+ */
+function readable(e: { message: string; extensions?: { code?: string } }): string {
+  if (e.extensions?.code === 'FORBIDDEN') return 'Для цієї дії бракує прав доступу.';
+  if (e.extensions?.code === 'UNAUTHENTICATED') return 'Сеанс завершився — увійдіть знову.';
+  const crash = /^INTERNAL_ERROR for (\S+)/.exec(e.message);
+  return crash ? `На сервері сталася помилка (${crash[1]}). Спробуйте ще раз трохи згодом.` : e.message;
+}
+
+function connectionError(status: number): string {
+  if (status === 0) return 'Немає зв’язку із сервером. Перевірте інтернет і спробуйте ще раз.';
+  if (status === 401) return 'Сеанс завершився — увійдіть знову.';
+  return `Сервер зараз не відповідає (код ${status}). Спробуйте ще раз за хвилину.`;
+}
+
 /** Minimal GraphQL-over-HTTP client. */
 @Injectable({ providedIn: 'root' })
 export class GraphqlService {
@@ -79,14 +97,17 @@ export class GraphqlService {
 
   request<T = any>(query: string, variables: Record<string, any> = {}): Observable<T> {
     return this.http
-      .post<{ data: T; errors?: { message: string }[] }>('/graphql', { query, variables })
+      .post<{ data: T; errors?: { message: string; extensions?: { code?: string } }[] }>('/graphql', { query, variables })
       .pipe(
         map((res) => {
           if (res.errors?.length) {
-            throw new Error(res.errors.map((e) => e.message).join('; '));
+            throw new Error([...new Set(res.errors.map(readable))].join(' '));
           }
           return res.data;
-        })
+        }),
+        // Every page prints `e.message`, and Angular's own is «Http failure response for /graphql:
+        // 0 Unknown Error» — English, and no help in deciding whether to wait or to call somebody.
+        catchError((e) => throwError(() => (e instanceof HttpErrorResponse ? new Error(connectionError(e.status)) : e)))
       );
   }
 }

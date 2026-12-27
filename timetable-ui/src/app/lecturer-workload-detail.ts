@@ -18,6 +18,7 @@ import {
 // `workload-report` and `pdf-fonts` are imported dynamically in downloadReport(): see the comment
 // there for why the PDF engine is kept out of the main bundle.
 import { loadDepartmentWorkloads } from './workload-tree';
+import { CountPipe } from './count-pipe';
 
 /** Every constraint type, grouped the way the assessment panel reads them. */
 const HOURS_KEYS = ['MIN_HOURS_PER_YEAR', 'MAX_HOURS_PER_YEAR'] as const;
@@ -51,7 +52,7 @@ interface Compliance {
   selector: 'app-lecturer-workload-detail',
   templateUrl: './lecturer-workload-detail.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect]
+  imports: [FormsModule, RouterLink, SearchSelect, CountPipe]
 })
 export class LecturerWorkloadDetail implements OnInit, OnChanges {
   private gql = inject(GraphqlService);

@@ -9,6 +9,7 @@ import {
   ColumnMode, DAY_NAMES, GridEntry, RawEntry, buildTimetableGrid, dayIsEmpty, gridCell
 } from './timetable-grid';
 import type { TimetableReportKind } from './timetable-report';
+import { CountPipe } from './count-pipe';
 // `timetable-report`, `pdf-fonts` and `workload-report` are imported dynamically in download():
 // the PDF engine is kept out of the main bundle, as it is for the other three sheets.
 
@@ -41,7 +42,7 @@ export interface TimetableReportContext {
   selector: 'app-timetable-view',
   templateUrl: './timetable-view.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect]
+  imports: [FormsModule, RouterLink, SearchSelect, CountPipe]
 })
 export class TimetableView implements OnInit, OnChanges {
   private gql = inject(GraphqlService);

@@ -33,7 +33,7 @@
   </label>
 </div>
 
-@for (block of visibleBlocks(); track block.courseId) {
+@for (block of blockPortions.drawn(); track block.courseId) {
   <div class="card ce-course-card">
     <div class="ce-course-header">
       <strong><a class="ent-link" [routerLink]="['/course', block.courseId]">{{ block.label }}</a></strong>
@@ -141,4 +141,7 @@
     @else if (blocks().length) { Жодна дисципліна не відповідає фільтру. }
     @else { Для цієї освітньої програми ще не призначено жодної дисципліни. }
   </p>
+}
+@if (blockPortions.hasMore()) {
+  <p class="muted" (appWhenVisible)="blockPortions.more()">Завантаження решти&hellip;</p>
 }

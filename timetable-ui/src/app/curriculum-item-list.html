@@ -1,7 +1,7 @@
 <div class="page-header">
   <div>
     <h2>Навчальні плани</h2>
-    <p class="muted">{{ items().length }} запис(ів)</p>
+    <p class="muted">{{ items().length | count: 'запис' : 'записи' : 'записів' }}</p>
   </div>
   <div class="cp-actions">
     <button type="button" class="ghost cp-export"

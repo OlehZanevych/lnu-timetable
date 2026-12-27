@@ -89,7 +89,7 @@
           <div>
             <h2>Моє навантаження</h2>
             <p class="muted">
-              {{ w.positions }} позицій &middot; {{ fmtNumber(w.hours) }} год за обраний період
+              {{ w.positions | count: 'позиція' : 'позиції' : 'позицій' }} &middot; {{ fmtNumber(w.hours) }} год за обраний період
             </p>
           </div>
         </div>

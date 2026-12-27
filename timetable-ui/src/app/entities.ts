@@ -7,10 +7,8 @@ export interface FieldMeta {
   required?: boolean;
   /**
    * number-only: the range the column actually accepts. Declared where a `CHECK` constraint backs
-   * it, so the form refuses the value rather than letting the server reject it — the generic error
-   * handler cannot tell a `CHECK` violation from a missing foreign key and reports one as the
-   * other (see the service README's *Known limitations*), so a bare `min` on the input is not
-   * enough: Angular puts `novalidate` on every form it manages, and native constraint validation
+   * it, so the form can name the field and its bounds — the server's `INVALID_VALUE` says only that
+   * some value was refused. A bare `min` on the input is not enough: Angular puts `novalidate` on every form it manages, and native constraint validation
    * never runs. `BaseEntity#validate` is what enforces these.
    */
   min?: number;
@@ -44,6 +42,11 @@ const time = (name: string, label: string, required = false, minHour = 6, maxHou
 export interface EntityMeta {
   name: string;            // GraphQL type name, e.g. "Faculty"
   label: string;           // menu label
+  one: string;             // one of them, for a form's or a dialog's heading: «Аудиторія»
+  /** What the database deletes, or empties, together with a row — every foreign key onto the table. */
+  deleteWarning?: string;
+  /** Two fields a row may not both have, because a CHECK forbids it; said on the form before saving. */
+  exclusive?: [string, string];
   single: string;          // query field + create/update arg name, e.g. "faculty"
   namespace: string;       // grouping field, e.g. "faculties"
   list: string;            // connection query field, e.g. "facultyConnection"
@@ -153,6 +156,9 @@ export const HOUR_TYPE_OPTIONS = [
   { value: 'INDEPENDENT_WORK', label: 'Самостійна робота' }
 ];
 
+export const hourTypeLabel = (v: string): string =>
+  HOUR_TYPE_OPTIONS.find((o) => o.value === v)?.label ?? v;
+
 /**
  * The two halves of the academic year, matching the parity of `curriculum_items.semester`
  * (1,3,5… vs 2,4,6…). Every screen that offers a choice of half-year offers exactly these two —
@@ -240,7 +246,9 @@ export const DURATION_HOURS_OPTIONS = [
 
 export const ENTITIES: EntityMeta[] = [
   {
-    name: 'Building', label: 'Корпуси', single: 'building', namespace: 'buildings', list: 'buildingConnection', detailRoute: 'building',
+    name: 'Building', label: 'Корпуси', one: 'Корпус',
+    deleteWarning: 'Аудиторії корпусу залишаться, але без прив’язки до нього. Час переходу до інших корпусів буде видалено.',
+    single: 'building', namespace: 'buildings', list: 'buildingConnection', detailRoute: 'building',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'address', label: 'Адреса', type: 'text' },
@@ -249,7 +257,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'Faculty', label: 'Факультети', single: 'faculty', namespace: 'faculties', list: 'facultyConnection', detailRoute: 'faculty',
+    name: 'Faculty', label: 'Факультети', one: 'Факультет',
+    deleteWarning: 'Разом із факультетом зникнуть його кафедри, викладачі, дисципліни, освітні програми, групи та розклад.',
+    single: 'faculty', namespace: 'faculties', list: 'facultyConnection', detailRoute: 'faculty',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'abbreviation', label: 'Абревіатура', type: 'text' },
@@ -260,7 +270,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'Department', label: 'Кафедри', single: 'department', namespace: 'departments', list: 'departmentConnection', filterParam: 'facultyId', detailRoute: 'department',
+    name: 'Department', label: 'Кафедри', one: 'Кафедра',
+    deleteWarning: 'Разом із кафедрою зникнуть її викладачі, дисципліни, навантаження та заняття в розкладі.',
+    single: 'department', namespace: 'departments', list: 'departmentConnection', filterParam: 'facultyId', detailRoute: 'department',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'abbreviation', label: 'Абревіатура', type: 'text' },
@@ -270,7 +282,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'DegreeProgram', label: 'Освітні програми', single: 'degreeProgram', namespace: 'degreePrograms', list: 'degreeProgramConnection', filterParam: 'facultyId', detailRoute: 'degree-program',
+    name: 'DegreeProgram', label: 'Освітні програми', one: 'Освітня програма',
+    deleteWarning: 'Разом із нею зникнуть академічні групи, студенти, навчальний план, навантаження та заняття в розкладі.',
+    single: 'degreeProgram', namespace: 'degreePrograms', list: 'degreeProgramConnection', filterParam: 'facultyId', detailRoute: 'degree-program',
     fields: [
       { name: 'code', label: 'Код', type: 'text', required: true },
       { name: 'name', label: 'Назва', type: 'text', required: true },
@@ -282,7 +296,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'Course', label: 'Дисципліни', single: 'course', namespace: 'courses', list: 'courseConnection', filterParam: 'departmentId', detailRoute: 'course',
+    name: 'Course', label: 'Дисципліни', one: 'Дисципліна',
+    deleteWarning: 'Дисципліна зникне з усіх навчальних планів разом із навантаженням і заняттями в розкладі. Якщо це група вибіркових, буде видалено й дисципліни в ній.',
+    single: 'course', namespace: 'courses', list: 'courseConnection', filterParam: 'departmentId', detailRoute: 'course',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'courseType', label: 'Тип', type: 'enum', required: true, enumOptions: COURSE_TYPE_OPTIONS },
@@ -299,7 +315,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'AcademicDegree', label: 'Наукові ступені', single: 'academicDegree', namespace: 'academicDegrees', list: 'academicDegreeConnection',
+    name: 'AcademicDegree', label: 'Наукові ступені', one: 'Науковий ступінь',
+    deleteWarning: 'У викладачів, які мають цей ступінь, поле «Наук. ступінь» стане порожнім.',
+    single: 'academicDegree', namespace: 'academicDegrees', list: 'academicDegreeConnection',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'abbreviation', label: 'Абревіатура', type: 'text' },
@@ -307,11 +325,13 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'Lecturer', label: 'Викладачі', single: 'lecturer', namespace: 'lecturers', list: 'lecturerConnection', filterParam: 'departmentId', detailRoute: 'lecturer',
+    name: 'Lecturer', label: 'Викладачі', one: 'Викладач',
+    deleteWarning: 'Викладача буде вилучено з усіх навантажень, а його обмеження й побажання — видалено.',
+    single: 'lecturer', namespace: 'lecturers', list: 'lecturerConnection', filterParam: 'departmentId', detailRoute: 'lecturer',
     fields: [
+      { name: 'lastName', label: 'Прізвище', type: 'text', required: true },
       { name: 'firstName', label: "Ім'я", type: 'text', required: true },
       { name: 'middleName', label: 'По батькові', type: 'text' },
-      { name: 'lastName', label: 'Прізвище', type: 'text', required: true },
       { name: 'email', label: 'Ел. пошта', type: 'text' },
       { name: 'position', label: 'Посада', type: 'enum', enumOptions: POSITION_OPTIONS },
       ref('academicDegreeId', 'Наук. ступінь', 'academicDegree', 'academicDegree', 'name'),
@@ -320,7 +340,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'Student', label: 'Студенти', single: 'student', namespace: 'students', list: 'studentConnection', filterParam: 'academicGroupId',
+    name: 'Student', label: 'Студенти', one: 'Студент',
+    deleteWarning: 'Студента буде вилучено зі списків індивідуальної роботи викладачів.',
+    single: 'student', namespace: 'students', list: 'studentConnection', filterParam: 'academicGroupId',
     fields: [
       // Surname first, matching how students are listed on paper (and how studentConnection
       // already sorts them). Field order here drives both the table columns and the form.
@@ -333,7 +355,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'AcademicGroup', label: 'Академічні групи', single: 'academicGroup', namespace: 'academicGroups', list: 'academicGroupConnection', filterParam: 'degreeProgramId', detailRoute: 'academic-group',
+    name: 'AcademicGroup', label: 'Академічні групи', one: 'Академічна група',
+    deleteWarning: 'Разом із групою зникнуть її студенти, а сама вона — з робочих планів і навантажень.',
+    single: 'academicGroup', namespace: 'academicGroups', list: 'academicGroupConnection', filterParam: 'degreeProgramId', detailRoute: 'academic-group',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'courseYear', label: 'Курс', type: 'number', required: true },
@@ -343,18 +367,22 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'CombinedGroup', label: "Об'єднані групи", single: 'combinedGroup', namespace: 'combinedGroups', list: 'combinedGroupConnection',
+    name: 'CombinedGroup', label: "Об'єднані групи", one: 'Об’єднана група',
+    deleteWarning: 'Групу буде вилучено з навантажень, у яких її вибрано. Академічні групи залишаться.',
+    single: 'combinedGroup', namespace: 'combinedGroups', list: 'combinedGroupConnection',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'purpose', label: 'Призначення', type: 'text' }
     ]
   },
   {
-    name: 'Room', label: 'Аудиторії', single: 'room', namespace: 'rooms', list: 'roomConnection', filterParam: 'facultyId', detailRoute: 'room',
+    name: 'Room', label: 'Аудиторії', one: 'Аудиторія',
+    deleteWarning: 'Усі заняття, призначені в цю аудиторію, зникнуть із розкладу разом із нею.',
+    single: 'room', namespace: 'rooms', list: 'roomConnection', filterParam: 'facultyId', detailRoute: 'room',
     fields: [
       { name: 'number', label: 'Номер', type: 'text', required: true },
       { name: 'name', label: 'Назва', type: 'text' },
-      { name: 'capacity', label: 'Місткість', type: 'number' },
+      { name: 'capacity', label: 'Місткість', type: 'number', min: 1 },
       { name: 'kind', label: 'Тип', type: 'enum', enumOptions: ROOM_KIND_OPTIONS },
       ref('facultyId', 'Факультет', 'faculty', 'faculty', 'name'),
       ref('buildingId', 'Корпус', 'building', 'building', 'name')
@@ -364,7 +392,9 @@ export const ENTITIES: EntityMeta[] = [
     // A reusable set of rooms a lecturer workload can point at instead of naming rooms one by one.
     // faculty and department scope who may use the group and are mutually exclusive — the database
     // rejects a row that sets both (room_groups_scope_check), so a form that does fails on save.
-    name: 'RoomGroup', label: 'Групи аудиторій', single: 'roomGroup', namespace: 'roomGroups', list: 'roomGroupConnection', filterParam: 'facultyId',
+    name: 'RoomGroup', label: 'Групи аудиторій', one: 'Група аудиторій',
+    deleteWarning: 'Групу буде вилучено з навантажень, у яких її вибрано. Самі аудиторії залишаться.',
+    single: 'roomGroup', namespace: 'roomGroups', list: 'roomGroupConnection', filterParam: 'facultyId', exclusive: ['facultyId', 'departmentId'],
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'purpose', label: 'Призначення', type: 'text' },
@@ -382,7 +412,9 @@ export const ENTITIES: EntityMeta[] = [
     // university-wide, which such a place usually is — so, exactly as for a room group, the
     // факультет filter above the table matches the column and returns one faculty's entries
     // *without* the shared ones a reader normally also wants. `min` mirrors the CHECK on the column.
-    name: 'AbstractRoom', label: 'Абстрактні аудиторії', single: 'abstractRoom', namespace: 'abstractRooms', list: 'abstractRoomConnection', filterParam: 'facultyId',
+    name: 'AbstractRoom', label: 'Абстрактні аудиторії', one: 'Абстрактна аудиторія',
+    deleteWarning: 'Її буде вилучено з навантажень, у яких її вибрано.',
+    single: 'abstractRoom', namespace: 'abstractRooms', list: 'abstractRoomConnection', filterParam: 'facultyId',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'purpose', label: 'Призначення', type: 'text' },
@@ -396,7 +428,9 @@ export const ENTITIES: EntityMeta[] = [
     // a set scoped to a faculty may never be the default — both rules are enforced by the database
     // (class_start_time_sets_single_default / class_start_time_sets_default_scope_check), so a form
     // that breaks them fails on save rather than being prevented here.
-    name: 'ClassStartTimeSet', label: 'Набори часів початку занять', single: 'classStartTimeSet', namespace: 'classStartTimeSets', list: 'classStartTimeSetConnection', filterParam: 'facultyId',
+    name: 'ClassStartTimeSet', label: 'Набори часів початку занять', one: 'Набір часів занять',
+    deleteWarning: 'Разом із набором зникнуть усі його часи початку. Набір, який використовується в навантаженнях, видалити не вдасться.',
+    single: 'classStartTimeSet', namespace: 'classStartTimeSets', list: 'classStartTimeSetConnection', filterParam: 'facultyId', exclusive: ['isDefault', 'facultyId'],
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'isDefault', label: 'Типовий', type: 'boolean' },
@@ -404,7 +438,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'ClassStartTime', label: 'Часи початку занять', single: 'classStartTime', namespace: 'classStartTimes', list: 'classStartTimeConnection', filterParam: 'classStartTimeSetId',
+    name: 'ClassStartTime', label: 'Часи початку занять', one: 'Час початку заняття',
+    deleteWarning: 'Усі заняття, призначені на цей час, зникнуть із розкладу.',
+    single: 'classStartTime', namespace: 'classStartTimes', list: 'classStartTimeConnection', filterParam: 'classStartTimeSetId',
     fields: [
       ref('classStartTimeSetId', 'Набір', 'classStartTimeSet', 'classStartTimeSet', 'name', true),
       { name: 'ordinal', label: 'Порядковий №', type: 'number', required: true },
@@ -412,9 +448,9 @@ export const ENTITIES: EntityMeta[] = [
     ]
   },
   {
-    name: 'TimetableEntry', label: 'Записи розкладу', single: 'timetableEntry', namespace: 'timetableEntries', list: 'timetableEntryConnection',
+    name: 'TimetableEntry', label: 'Записи розкладу', one: 'Запис розкладу', single: 'timetableEntry', namespace: 'timetableEntries', list: 'timetableEntryConnection',
     fields: [
-      { name: 'dayOfWeek', label: 'День (1-6)', type: 'number', required: true },
+      { name: 'dayOfWeek', label: 'День (1-6)', type: 'number', required: true, min: 1, max: 6 },
       { name: 'weekParity', label: 'Тиждень', type: 'enum', required: true, enumOptions: WEEK_PARITY_OPTIONS },
       ref('workloadId', 'Навантаження', 'workload', 'workload', 'id', true),
       ref('classStartTimeId', 'Час початку', 'classStartTime', 'classStartTime', 'startTime', true),

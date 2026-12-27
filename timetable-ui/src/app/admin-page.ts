@@ -8,6 +8,8 @@ import { toResourceType } from './resource-type';
 import { Option, SearchSelect } from './search-select';
 import { ResourceAccessPanel } from './resource-access';
 import { compareUk } from './sort';
+import { ConfirmService } from './confirm-dialog';
+import { mutationError } from './wording';
 
 interface AdminUser {
   id: string;
@@ -45,15 +47,43 @@ interface AdminGroup {
 export class AdminPage implements OnInit {
   private gql = inject(GraphqlService);
   auth = inject(AuthService);
+  private confirm = inject(ConfirmService);
 
   /** Resource types a grant can target: every entity in the generic framework, plus GLOBAL (full
    *  access) and the curriculum/scheduling entities that only have bespoke (non-generic-table) UI. */
-  readonly resourceTypes = [
-    'GLOBAL',
-    ...ENTITIES.map((e) => toResourceType(e.name)),
-    'CURRICULUM_ITEM', 'CURRICULUM_ITEM_HOURS', 'WORKING_CURRICULUM_ITEM',
-    'COMBINED_WORKING_CURRICULUM_ITEM', 'LECTURER_WORKLOAD'
+  readonly resourceTypes: Option[] = [
+    { id: 'GLOBAL', label: 'Уся система' },
+    ...ENTITIES.map((e) => ({ id: toResourceType(e.name), label: e.one })),
+    { id: 'CURRICULUM_ITEM', label: 'Позиція навчального плану' },
+    { id: 'CURRICULUM_ITEM_HOURS', label: 'Години позиції навчального плану' },
+    { id: 'WORKING_CURRICULUM_ITEM', label: 'Позиція робочого навчального плану' },
+    { id: 'COMBINED_WORKING_CURRICULUM_ITEM', label: 'Об’єднана позиція робочого плану' },
+    { id: 'LECTURER_WORKLOAD', label: 'Навантаження викладача' }
   ];
+
+  /** Rows of the chosen type to pick from by name; null for the types whose rows have no name to show. */
+  targetOptions = signal<Option[] | null>([]);
+
+  /** Loads the names of one kind of resource, so that access is given to «Кафедра програмування» and not to «8». */
+  loadTargets() {
+    const type = this.target.resourceType;
+    this.target.resourceId = '';
+    this.targetError.set('');
+    const meta = ENTITIES.find((e) => toResourceType(e.name) === type);
+    const names = ['number', 'lastName', 'firstName', 'middleName', 'code', 'name'].filter((n) => meta?.fields.some((f) => f.name === n));
+    if (!meta || !names.length) { this.targetOptions.set(null); return; }
+    this.targetOptions.set([]);
+    const q = `query($limit: Int!) { ${meta.namespace} { ${meta.list}(limit: $limit) { nodes { id ${names.join(' ')} } } } }`;
+    this.gql.request(q, { limit: 20000 }).subscribe({
+      next: (d: any) => {
+        if (this.target.resourceType !== type) return; // another type was chosen meanwhile
+        this.targetOptions.set(d[meta.namespace][meta.list].nodes
+          .map((n: any) => ({ id: n.id, label: names.map((f) => n[f]).filter(Boolean).join(' ') }))
+          .sort((a: Option, b: Option) => compareUk(a.label, b.label)));
+      },
+      error: (e) => { if (this.target.resourceType === type) { this.targetOptions.set(null); this.targetError.set(e.message); } }
+    });
+  }
 
   users = signal<AdminUser[]>([]);
   groups = signal<AdminGroup[]>([]);
@@ -98,12 +128,13 @@ export class AdminPage implements OnInit {
    * one scope that has no page of its own.
    */
   target = { resourceType: 'FACULTY', resourceId: '' };
-  activeTarget = signal<{ resourceType: string; resourceId: string | null } | null>(null);
+  activeTarget = signal<{ resourceType: string; resourceId: string | null; label: string } | null>(null);
   targetError = signal('');
 
   ngOnInit() {
     this.reload();
     this.loadPeople();
+    this.loadTargets();
   }
 
   reload() {
@@ -121,7 +152,7 @@ export class AdminPage implements OnInit {
         id firstName middleName lastName academicGroup { name }
       } } }
     }`;
-    this.gql.request(q, { lecturerLimit: 3000, offset: 0, studentLimit: 2000 }).subscribe({
+    this.gql.request(q, { lecturerLimit: 20000, offset: 0, studentLimit: 20000 }).subscribe({
       next: (d: any) => {
         const fullName = (n: any) => [n.lastName, n.firstName, n.middleName].filter(Boolean).join(' ');
         const lecturers = (d.lecturers.lecturerConnection.nodes ?? []).map((n: any) => ({
@@ -218,7 +249,7 @@ export class AdminPage implements OnInit {
       case 'BOTH_LINKS_SET': return 'Обліковий запис може бути або викладачем, або студентом, не обома.';
       case 'INVALID_LINK':   return 'Такого викладача або студента не існує.';
       case 'USER_NOT_FOUND': return 'Користувача не знайдено.';
-      default: return status || 'Не вдалося зберегти прив’язку.';
+      default: return mutationError(status, 'Не вдалося зберегти прив’язку.');
     }
   }
 
@@ -250,10 +281,14 @@ export class AdminPage implements OnInit {
     const resourceId = isGlobal ? null : this.target.resourceId.trim();
     if (!isGlobal && !resourceId) {
       this.activeTarget.set(null);
-      this.targetError.set('Вкажіть ID ресурсу.');
+      this.targetError.set('Оберіть, до чого саме надати доступ.');
       return;
     }
-    this.activeTarget.set({ resourceType: this.target.resourceType, resourceId });
+    const kind = this.resourceTypes.find((t) => t.id === this.target.resourceType)?.label ?? this.target.resourceType;
+    const name = this.targetOptions()?.find((o) => o.id === resourceId)?.label ?? `№ ${resourceId}`;
+    this.activeTarget.set({
+      resourceType: this.target.resourceType, resourceId, label: isGlobal ? 'усю систему' : `${kind}: ${name}`
+    });
   }
 
   createUser() {
@@ -300,16 +335,26 @@ export class AdminPage implements OnInit {
     });
   }
 
-  setUserActive(u: AdminUser, active: boolean) {
+  async setUserActive(u: AdminUser, active: boolean) {
+    if (!active && !await this.confirm.ask({
+      title: 'Деактивація облікового запису', question: 'Деактивувати користувача?',
+      subject: `${u.lastName} ${u.firstName}, ${u.email}`,
+      warning: 'Він не зможе ввійти в систему, доки ви не активуєте запис знову.',
+      confirmLabel: 'Так, деактивувати', irreversible: false
+    })) return;
     const q = `mutation($userId: ID!, $active: Boolean!) { setUserActive(userId: $userId, active: $active) { isSuccess errorStatus } }`;
     this.gql.request(q, { userId: u.id, active }).subscribe({
-      next: (d: any) => { if (d.setUserActive.isSuccess) this.loadUsers(); },
+      next: (d: any) => {
+        if (d.setUserActive.isSuccess) this.loadUsers();
+        else this.error.set(mutationError(d.setUserActive.errorStatus, 'Не вдалося змінити стан запису.'));
+      },
       error: (e) => this.error.set(e.message)
     });
   }
 
   createGroup() {
     this.createGroupError.set('');
+    if (!this.newGroup.name.trim()) { this.createGroupError.set('Заповніть поле «Назва групи».'); return; }
     const q = `mutation($name: String!, $description: String) {
       createGroup(name: $name, description: $description) { isSuccess errorStatus }
     }`;

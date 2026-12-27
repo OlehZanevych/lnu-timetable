@@ -1,0 +1,109 @@
+<div class="modal-backdrop" (click)="closed.emit()">
+  <div class="modal sp-modal" role="dialog" aria-modal="true" aria-label="Час заняття" (click)="$event.stopPropagation()">
+    <div class="modal-header">
+      <div>
+        <h3>{{ heading() }}</h3>
+        <p class="muted">{{ people() }}</p>
+      </div>
+      <button type="button" class="close" aria-label="Закрити" (click)="closed.emit()">&#x2715;</button>
+    </div>
+
+    @if (error()) { <p class="error">{{ error() }}</p> }
+
+    <div class="sp-controls">
+      @if (inRoom()) {
+        <label class="sp-room">
+          <span>Аудиторія</span>
+          <app-search-select [options]="roomOptions()" [clearable]="false" [ngModel]="roomChoice()"
+                             (ngModelChange)="setRoom($event)" name="spRoom" />
+        </label>
+      }
+      @if (cls().isBiweekly) {
+        <div class="tb-seg" role="group" aria-label="Парність тижня">
+          @for (p of PARITIES; track p.code) {
+            <button type="button" [class.on]="parity() === p.code" (click)="setParity(p.code)">{{ p.label }}</button>
+          }
+        </div>
+      }
+      <div class="sp-legend">
+        <span class="sp-key clean">без порушень: {{ counts().clean }}</span>
+        <span class="sp-key soft">незручно: {{ counts().soft }}</span>
+        <span class="sp-key hard">з порушеннями: {{ counts().hard }}</span>
+        <label><input type="checkbox" [checked]="onlyClean()" (change)="onlyClean.set(!onlyClean())" /> приховати з порушеннями</label>
+      </div>
+    </div>
+
+    @if (suggestions().length) {
+      <div class="sp-best">
+        <strong>Найкращі варіанти:</strong>
+        @for (s of suggestions(); track $index) {
+          <button type="button" class="sp-chip" [class.soft]="s.severity === 'soft'" (click)="take(s)">
+            {{ dayName(s.day) }}, {{ formatMinutes(s.start) }}@if (s.placement.roomId) {, ауд. {{ roomName(s.placement.roomId) }}}@if (cls().isBiweekly) {, {{ parityLabel(s.placement.parity) }}}
+          </button>
+        }
+      </div>
+    }
+
+    <div class="sp-days" [style.--rows]="rowCount()">
+      @for (d of days(); track d.day) {
+        <section class="sp-day">
+          <h4>{{ d.label }}</h4>
+          @for (s of d.slots; track s.bell.id) {
+            <button type="button" class="sp-slot" [class.hard]="s.severity === 'hard'" [class.soft]="s.severity === 'soft'"
+                    [class.clean]="!s.severity" [class.current]="s.isCurrent" [class.picked]="isPicked(s)"
+                    [class.faded]="onlyClean() && s.severity === 'hard' && !s.isCurrent"
+                    [attr.aria-pressed]="isPicked(s)" (click)="pick(s)" (dblclick)="pick(s); save()">
+              <span class="sp-time">
+                <b>{{ formatMinutes(s.start) }}</b>–{{ formatMinutes(s.end) }}
+                @if (s.isCurrent) { <em>зараз</em> }
+              </span>
+              @if (roomChoice() === 'any' && s.placement.roomId) {
+                <span class="sp-where">ауд. {{ roomName(s.placement.roomId) }}</span>
+              }
+              @for (l of s.lines; track $index) {
+                <span class="sp-issue" [class.hard]="l.severity === 'hard'" [class.soft]="l.severity === 'soft'">
+                  @if (l.who) { <b>{{ l.who }}</b> — } {{ l.text }}
+                </span>
+              }
+              @if (s.roomTaken && s.freeRoomIds.length) {
+                <span class="sp-where">інших вільних аудиторій: {{ s.freeRoomIds.length }}</span>
+              }
+            </button>
+          }
+        </section>
+      }
+    </div>
+
+    <div class="sp-footer">
+      @if (selection(); as sel) {
+        <div class="sp-chosen">
+          <p class="sp-sentence">
+            <strong>{{ dayName(sel.placement.day) }}, {{ formatMinutes(sel.placement.start) }}–{{ formatMinutes(sel.slot.end) }}</strong>
+            @if (sel.placement.roomId) { · ауд. {{ roomName(sel.placement.roomId) }} }
+            @if (cls().isBiweekly) { · {{ parityLabel(sel.placement.parity) }} }
+            @if (severity() === null) { <span class="sp-verdict clean">без порушень</span> }
+            @else if (severity() === 'soft') { <span class="sp-verdict soft">є зауваження</span> }
+            @else { <span class="sp-verdict hard">є порушення</span> }
+          </p>
+          @if (freeChips().length) {
+            <div class="sp-rooms">
+              <span class="muted">Вільні аудиторії:</span>
+              @for (id of freeChips(); track id) {
+                <button type="button" class="sp-chip" [class.on]="id === sel.placement.roomId" (click)="pickRoom(id)">{{ roomName(id) }}</button>
+              }
+              @if (moreRooms()) { <span class="muted">та ще {{ moreRooms() }}</span> }
+            </div>
+          }
+        </div>
+      } @else {
+        <p class="muted sp-chosen">Оберіть час початку.</p>
+      }
+      <div class="actions">
+        <button type="button" class="ghost" (click)="closed.emit()">Закрити</button>
+        <button type="button" [class.danger]="severity() === 'hard' && !unchanged()" [disabled]="!selection() || unchanged() || saving()" (click)="save()">
+          {{ saving() ? 'Збереження…' : unchanged() ? 'Збережено' : severity() === 'hard' ? 'Зберегти попри порушення' : 'Зберегти' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

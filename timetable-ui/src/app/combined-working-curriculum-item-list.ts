@@ -6,6 +6,8 @@ import { AccessLevel, allows, maxLevel } from './access-level';
 import { HOUR_TYPE_OPTIONS } from './entities';
 import { compareUk } from './sort';
 import { CourseTagRef, courseLabel } from './course-label';
+import { mutationError } from './wording';
+import { ConfirmService } from './confirm-dialog';
 
 interface GroupRef {
   id: string;
@@ -80,6 +82,7 @@ interface CombinedItem {
 })
 export class CombinedWorkingCurriculumItemList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
 
   @Input() departmentId!: string;
@@ -233,20 +236,25 @@ export class CombinedWorkingCurriculumItemList implements OnInit, OnChanges {
       next: (d: any) => {
         const res = d.combinedWorkingCurriculumItems.createCombinedWorkingCurriculumItem;
         if (res.isSuccess) this.loadAll();
-        else this.actionError.set(res.errorStatus || 'Помилка операції');
+        else this.actionError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.actionError.set(e.message)
     });
   }
 
-  remove(c: CombinedItem) {
+  async remove(c: CombinedItem) {
+    if (!await this.confirm.ask({
+      title: 'Видалення об’єднання', question: 'Розділити об’єднані позиції?',
+      subject: [...new Set(c.workingCurriculumItems.map((m) => this.memberCourseName(m)))].join('; '),
+      warning: 'Навантаження, створене для об’єднаної позиції, і його заняття в розкладі буде видалено. Самі позиції залишаться.'
+    })) return;
     this.actionError.set('');
     const q = `mutation($id: ID!) { combinedWorkingCurriculumItems { deleteCombinedWorkingCurriculumItem(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: c.id }).subscribe({
       next: (d: any) => {
         const res = d.combinedWorkingCurriculumItems.deleteCombinedWorkingCurriculumItem;
         if (res.isSuccess) this.loadAll();
-        else this.actionError.set(res.errorStatus || 'Помилка видалення');
+        else this.actionError.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.actionError.set(e.message)
     });

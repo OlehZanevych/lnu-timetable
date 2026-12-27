@@ -12,6 +12,10 @@ import { CurriculumSummary } from './curriculum-summary';
 import { PlanHourType, PlanItemInput, buildCurriculumPlan } from './curriculum-plan';
 import { compareUk } from './sort';
 import { courseLabel } from './course-label';
+import { mutationError } from './wording';
+import { ConfirmService } from './confirm-dialog';
+import { WhenVisible, portions } from './when-visible';
+import { warnBeforeLosing } from './unsaved-work';
 
 /** Highest semester offerable in a plan. curriculum_items.semester is a plain INTEGER, so this is
  *  a UI-side bound only — 11 is the largest value present in real data (PhD plans). */
@@ -121,12 +125,15 @@ interface CourseBlock {
   selector: 'app-curriculum-editor',
   templateUrl: './curriculum-editor.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect, CurriculumSummary]
+  imports: [FormsModule, RouterLink, SearchSelect, CurriculumSummary, WhenVisible]
 })
 export class CurriculumEditor implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
   private settings = inject(GlobalPropertiesService);
+
+  constructor() { warnBeforeLosing(() => this.hasUnsaved()); }
 
   @Input() degreeProgramId!: string;
   /**
@@ -168,6 +175,9 @@ export class CurriculumEditor implements OnInit, OnChanges {
       return !q || b.label.toLowerCase().includes(q);
     });
   });
+
+  /** 200-odd cards, each a form: drawn as they are scrolled to. */
+  blockPortions = portions(this.visibleBlocks, 15);
 
   plannedCount = computed(() => this.blocks().filter((b) => b.items().length > 0).length);
 
@@ -501,11 +511,16 @@ export class CurriculumEditor implements OnInit, OnChanges {
   }
 
   /** Drops an unsaved block outright; a persisted one is deleted server-side. */
-  removeItem(block: CourseBlock, item: ItemDraft) {
+  async removeItem(block: CourseBlock, item: ItemDraft) {
     if (!item.id) {
       block.items.set(block.items().filter((i) => i.key !== item.key));
       return;
     }
+    if (!await this.confirm.ask({
+      title: 'Вилучення з навчального плану', question: 'Вилучити позицію з плану?',
+      subject: `${block.label}, ${this.itemTitle(item)}`,
+      warning: 'Разом із нею зникнуть позиції робочого плану, навантаження викладачів і заняття в розкладі, створені на її основі.'
+    })) return;
     item.saving.set(true);
     const q = `mutation($id: ID!) { curriculumItems { deleteCurriculumItem(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: item.id }).subscribe({
@@ -513,7 +528,7 @@ export class CurriculumEditor implements OnInit, OnChanges {
         const res = d.curriculumItems.deleteCurriculumItem;
         item.saving.set(false);
         if (res.isSuccess) this.load(block.courseId);
-        else item.error.set(res.errorStatus || 'Помилка видалення');
+        else item.error.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => { item.saving.set(false); item.error.set(e.message); }
     });
@@ -541,10 +556,9 @@ export class CurriculumEditor implements OnInit, OnChanges {
       courseId: block.courseId,
       semester: Number(item.semester()),
       controlForm: item.controlForm(),
+      ectsCredits: Number(item.ectsCredits()),
       hours: this.buildHoursInput(item)
     };
-    const ects = item.ectsCredits();
-    if (ects !== '') input['ectsCredits'] = Number(ects);
 
     const id = item.id;
     const op = id ? 'updateCurriculumItem' : 'createCurriculumItem';
@@ -564,7 +578,7 @@ export class CurriculumEditor implements OnInit, OnChanges {
         } else {
           item.error.set(res.errorStatus === 'DUPLICATED_KEY'
             ? 'Для цієї дисципліни вже існує позиція з таким семестром.'
-            : (res.errorStatus || 'Помилка операції'));
+            : (mutationError(res.errorStatus, 'Помилка операції')));
         }
       },
       error: (e) => { item.saving.set(false); item.error.set(e.message); }
@@ -607,6 +621,8 @@ export class CurriculumEditor implements OnInit, OnChanges {
   private validate(block: CourseBlock, item: ItemDraft): string {
     if (!item.semester()) return 'Оберіть семестр.';
     if (!item.controlForm()) return 'Оберіть форму контролю.';
+    const ects = Number(item.ectsCredits());
+    if (String(item.ectsCredits() ?? '').trim() === '' || !Number.isInteger(ects) || ects < 0) return 'Вкажіть кредити ECTS цілим числом.';
 
     const semester = item.semester();
     if (block.items().some((i) => i.key !== item.key && i.semester() === semester)) {

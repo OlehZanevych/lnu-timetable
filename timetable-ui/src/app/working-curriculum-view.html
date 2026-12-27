@@ -4,7 +4,7 @@
   <div>
     <h2>Робочі навчальні плани</h2>
     <p class="muted">
-      {{ p.rows.length }} освітніх компонентів &middot; {{ p.positions.length }} позицій РНП
+      {{ p.rows.length }} освітніх компонентів &middot; {{ p.positions.length | count: 'позиція' : 'позиції' : 'позицій' }} РНП
       &middot; {{ p.departments.length }} кафедр
     </p>
   </div>

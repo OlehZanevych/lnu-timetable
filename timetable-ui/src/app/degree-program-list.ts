@@ -6,6 +6,9 @@ import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { SearchSelect } from './search-select';
 import { DEGREE_OPTIONS, toOptions } from './entities';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
+import { CountPipe } from './count-pipe';
 
 interface DegreeProgram {
   id: string;
@@ -16,11 +19,13 @@ interface DegreeProgram {
   durationSemesters: number;
 }
 
+const FIELDS: FormFields = { required: { code: 'Код', name: 'Назва', degree: 'Ступінь' } };
+
 @Component({
   selector: 'app-degree-program-list',
   templateUrl: './degree-program-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect]
+  imports: [FormsModule, RouterLink, SearchSelect, CountPipe]
 })
 export class DegreeProgramList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
@@ -83,8 +88,8 @@ export class DegreeProgramList implements OnInit, OnChanges {
    * The programme's length in semesters, or null after reporting why it is not usable.
    *
    * The column is NOT NULL and the input payload says so, so an empty box would be refused by the
-   * service with `RELATED_NOT_FOUND` — the generic status a failed constraint arrives as, which
-   * names the wrong problem entirely. One sentence here is worth more than that round trip.
+   * service in English and about a variable, and a zero comes back as `INVALID_VALUE`, which does not
+   * name the field. One sentence here is worth more than that round trip.
    */
   private readDuration(form: Record<string, any>, report: { set: (m: string) => void }): number | null {
     const value = Number(form['durationSemesters']);
@@ -105,10 +110,9 @@ export class DegreeProgramList implements OnInit, OnChanges {
   closeCreate() { this.showCreateForm.set(false); this.createError.set(''); }
 
   saveCreate() {
-    const input: Record<string, any> = { facultyId: this.facultyId };
-    for (const f of ['code', 'name', 'degree']) {
-      if (this.createForm[f]) input[f] = this.createForm[f];
-    }
+    const { input, problem } = formInput(this.createForm, FIELDS, false);
+    if (problem) { this.createError.set(problem); return; }
+    input['facultyId'] = this.facultyId;
     const duration = this.readDuration(this.createForm, this.createError);
     if (duration === null) return;
     input['durationSemesters'] = duration;
@@ -117,7 +121,7 @@ export class DegreeProgramList implements OnInit, OnChanges {
       next: (d: any) => {
         const res = d.degreePrograms.createDegreeProgram;
         if (res.isSuccess) { this.closeCreate(); this.load(); }
-        else this.createError.set(res.errorStatus || 'Помилка операції');
+        else this.createError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.createError.set(e.message)
     });
@@ -141,10 +145,9 @@ export class DegreeProgramList implements OnInit, OnChanges {
   saveEdit() {
     const prog = this.editingProg();
     if (!prog) return;
-    const input: Record<string, any> = { facultyId: this.facultyId };
-    for (const f of ['code', 'name', 'degree']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
+    input['facultyId'] = this.facultyId;
     const duration = this.readDuration(this.editForm, this.editError);
     if (duration === null) return;
     input['durationSemesters'] = duration;
@@ -153,7 +156,7 @@ export class DegreeProgramList implements OnInit, OnChanges {
       next: (d: any) => {
         const res = d.degreePrograms.updateDegreeProgram;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

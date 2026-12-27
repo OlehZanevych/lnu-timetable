@@ -1,30 +1,111 @@
-<div class="page-header">
+<div class="page-header tb-anchor">
   <div>
     <h2>Формування розкладу</h2>
-    <p class="muted">{{ blocks().length }} занять · неспланованих: {{ unscheduledCount() }}</p>
+    <p class="muted">
+      @if (loading()) { Завантаження… }
+      @else {
+        {{ blocks().length }} {{ pluralUk(blocks().length, 'заняття', 'заняття', 'занять') }} · неспланованих: {{ unscheduledCount() }}
+        @if (!board() && !boardError()) { · перевіряємо накладки… }
+      }
+    </p>
   </div>
+  @if (canEdit()) {
+    <button type="button" class="ghost tb-undo" [disabled]="!canUndo() || busy()" (click)="undo()"
+            [title]="lastDone() ? 'Скасувати: ' + lastDone()!.label + ' (Ctrl+Z)' : 'Ще нічого не змінено'">
+      ↶ Скасувати останню зміну
+    </button>
+  }
 </div>
 
 @if (error()) { <p class="error">{{ error() }}</p> }
-@if (actionError()) { <p class="error">{{ actionError() }}</p> }
+@if (boardError()) {
+  <p class="error">
+    Не вдалося перевірити розклад на накладки: {{ boardError() }}
+    <button type="button" class="ghost" (click)="retryBoard()">Спробувати ще раз</button>
+  </p>
+}
 
-<div class="section-filter">
-  <label>Семестр</label>
-  <app-search-select [options]="SEMESTER_PARITY_OPTIONS" [clearable]="false"
-                      [ngModel]="selectedSemesterParity()"
-                      (ngModelChange)="onParityChange($event)"
-                      name="semesterParity" [ngModelOptions]="{ standalone: true }" />
+<!-- ── What is on the board ──────────────────────────────────────────────────
+     Stays at the top of the window: stepping from one group to the next is done from the middle of
+     the list as often as from its beginning. -->
+<div class="tb-filters">
+  <div class="tb-pickers">
+    <div class="tb-parity">
+      <span class="fp-label">Семестр</span>
+      <app-search-select [options]="SEMESTER_PARITY_OPTIONS" [clearable]="false"
+                         [ngModel]="selectedSemesterParity()" (ngModelChange)="onParityChange($event)"
+                         name="semesterParity" [ngModelOptions]="{ standalone: true }" />
+    </div>
+    <app-filter-picker label="Група" allLabel="Усі групи" [options]="groupChoices()" [selected]="filters().group"
+                       [othersActive]="othersActive('group')" (changed)="onFilter('group', $event)" />
+    <app-filter-picker label="Викладач" allLabel="Усі викладачі" [options]="lecturerChoices()" [selected]="filters().lecturer"
+                       [othersActive]="othersActive('lecturer')" (changed)="onFilter('lecturer', $event)" />
+    <app-filter-picker label="Аудиторія" allLabel="Усі аудиторії" [options]="roomChoices()" [selected]="filters().room"
+                       [othersActive]="othersActive('room')" (changed)="onFilter('room', $event)" />
+    <label class="tb-search">
+      <span class="fp-label">Дисципліна</span>
+      <input type="search" placeholder="Назва…" [ngModel]="search()" (ngModelChange)="setSearch($event)"
+             name="tbSearch" [ngModelOptions]="{ standalone: true }" />
+    </label>
+  </div>
+
+  @if (statusCounts(); as n) {
+    <div class="tb-statuses">
+      <button type="button" [class.on]="!status()" (click)="setStatus('')">Усі <b>{{ n.all }}</b></button>
+      <button type="button" [class.on]="status() === 'unplaced'" (click)="setStatus('unplaced')">Не заплановано <b>{{ n.unplaced }}</b></button>
+      <button type="button" class="hard" [disabled]="!board()" [class.on]="status() === 'hard'" (click)="setStatus('hard')"
+              title="Накладки, недосяжні переходи, порушені обмеження">Порушення <b>{{ board() ? n.hard : '…' }}</b></button>
+      <button type="button" class="soft" [disabled]="!board()" [class.on]="status() === 'soft'" (click)="setStatus('soft')"
+              title="Вікна та інші незручності">Зауваження <b>{{ board() ? n.soft : '…' }}</b></button>
+      <button type="button" class="clean" [disabled]="!board()" [class.on]="status() === 'clean'" (click)="setStatus('clean')">Без порушень <b>{{ board() ? n.clean : '…' }}</b></button>
+      @if (dirtyKeys().size) {
+        <button type="button" class="dirty" [class.on]="status() === 'dirty'" (click)="setStatus('dirty')">Не збережено <b>{{ dirtyKeys().size }}</b></button>
+        <button type="button" class="tb-link" [disabled]="busy()" (click)="saveDrafts()">Зберегти всі</button>
+      }
+      <span class="tb-spacer"></span>
+      @if (canEdit() && shown().length) {
+        <label class="tb-all">
+          <input type="checkbox" [checked]="allShownSelected()" (change)="toggleAllShown()" />
+          Вибрати всі ({{ shown().length }})
+        </label>
+      }
+      @if (anyFilter()) {
+        <button type="button" class="tb-link" (click)="clearFilters()">Очистити фільтри</button>
+      }
+    </div>
+  }
 </div>
 
-<!-- ── Automatic generation ──────────────────────────────────────────────────
-     Drawn only where the plan it produces could be written. The panel says nothing about the
-     розклад that the blocks below do not; all it offers is a two-minute search and the button that
-     applies its result to the whole факультет. -->
+<!-- ── The week of whoever is chosen ─────────────────────────────────────── -->
+@if (week(); as w) {
+  @if (board(); as brd) {
+    <div class="card tw-card">
+      <div class="tw-header">
+        @if (weekSubjects().length > 1) {
+          <div class="tb-seg" role="group" aria-label="Чий тиждень показано">
+            @for (s of weekSubjects(); track s.kind) {
+              <button type="button" [class.on]="s.kind === w.kind" (click)="showWeekOf(s.kind)">{{ s.label }}</button>
+            }
+          </div>
+        } @else { <strong>Тиждень: {{ w.label }}</strong> }
+        @if (canEdit()) { <span class="muted">перетягніть заняття на інший час або натисніть, щоб обрати</span> }
+        <button type="button" class="tb-link" (click)="weekOpen.set(!weekOpen())">{{ weekOpen() ? 'Згорнути' : 'Показати' }}</button>
+      </div>
+      @if (weekOpen()) {
+        <app-timetable-week [board]="brd" [subject]="w" [issues]="issues()" [selected]="selection()" [editable]="canEdit()"
+                            (opened)="openPickerFor($event)" (toggled)="toggleSelect($event)" (dropped)="onDrop($event)" />
+      }
+    </div>
+  }
+}
 
+<!-- ── Automatic generation ──────────────────────────────────────────────────
+     Drawn only where the plan it produces could be written, and folded: it is a start-of-semester
+     tool, while the board below is an everyday one. -->
 @if (canEdit()) {
-<div class="card gen-panel">
+<details class="card gen-panel tb-gen">
+  <summary><strong>Автоматичне формування розкладу</strong></summary>
   <div class="gen-header">
-    <strong>Автоматичне формування розкладу</strong>
     <label class="gen-mode">
       <input type="radio" name="ttGenMode" [checked]="genMode() === 'gaps'" (change)="setMode('gaps')" />
       лише невизначені заняття
@@ -35,7 +116,7 @@
     </label>
     <label class="gen-mode">
       <span>Час пошуку</span>
-      <app-search-select [options]="SEARCH_BUDGET_OPTIONS" [ngModel]="genBudget()"
+      <app-search-select [options]="SEARCH_BUDGET_OPTIONS" [clearable]="false" [ngModel]="genBudget()"
                           (ngModelChange)="genBudget.set($event)"
                           name="ttGenBudget" [ngModelOptions]="{ standalone: true }" />
     </label>
@@ -44,112 +125,197 @@
     </button>
   </div>
   <p class="gen-hint muted">
-    Буде розміщено {{ generatableCount() }} з {{ blocks().length }} занять. Алгоритм працює у браузері,
-    враховує обмеження викладачів, академічних груп та аудиторій, дозволені аудиторії й набір дзвінків
-    кожного навантаження, а також уже наявні заняття інших факультетів у спільних аудиторіях, у
-    викладачів цього факультету та у його груп — такі заняття залишаються незмінними. Нічого не
-    записується, доки ви не натиснете «Застосувати».
+    Буде розміщено {{ generatableCount() }} з {{ blocks().length }} занять усього факультету, незалежно від
+    фільтрів. Алгоритм працює у браузері, враховує обмеження викладачів, академічних груп та аудиторій,
+    дозволені аудиторії й набір дзвінків кожного навантаження, а також уже наявні заняття інших факультетів у
+    спільних аудиторіях, у викладачів цього факультету та у його груп — такі заняття залишаються незмінними.
+    Нічого не записується, доки ви не натиснете «Застосувати». Щоб покращити час лише кількох занять,
+    позначте їх у списку.
   </p>
-</div>
+</details>
 }
 
-@for (b of blocks(); track b.key) {
-  <div class="card wci-item-card tt-block" [class.unscheduled]="b.dayOfWeek == null">
-    <div class="wci-item-header">
-      <strong>
-        Дисципліна:
-        @if (b.courseId) {
-          <a class="ent-link" [routerLink]="['/course', b.courseId]">{{ b.courseLabel }}</a>
-        } @else { {{ b.courseLabel }} }
-      </strong>
-      <span>Тип заняття: {{ hourTypeLabel(b.hourType) }}</span>
-      @if (b.isBiweekly) {
-        <span class="badge">через тиждень</span>
+<!-- ── The classes ───────────────────────────────────────────────────────── -->
+@for (r of visible(); track r.block.key; let i = $index) {
+  @let b = r.block;
+  @let found = issuesOf(r);
+  @if (headingBefore(i); as h) { <h3 class="tb-day">{{ h }}</h3> }
+  <div class="card tb-card" [attr.data-key]="b.key" [class.unscheduled]="b.dayOfWeek == null"
+       [class.hard]="severityOf(r) === 'hard'" [class.soft]="severityOf(r) === 'soft'"
+       [class.selected]="selection().has(b.key)" [class.flash]="flashKey() === b.key">
+    <div class="tb-head">
+      @if (canEdit()) {
+        <input type="checkbox" class="tb-tick" [checked]="selection().has(b.key)" (click)="toggleSelect(b.key, $event.shiftKey)"
+               title="Вибрати (Shift — діапазон)" [attr.aria-label]="'Вибрати: ' + b.courseLabel" />
       }
+      <strong>
+        @if (b.courseId) { <a class="ent-link" [routerLink]="['/course', b.courseId]">{{ b.courseLabel }}</a> }
+        @else { {{ b.courseLabel }} }
+      </strong>
+      <span class="tb-type">{{ hourTypeLabel(b.hourType) }}</span>
+      @if (b.isBiweekly) { <span class="badge">через тиждень</span> }
+      <span class="tb-when">{{ scheduledLabel(b) }}</span>
     </div>
 
-    <div class="lw-record">
-      <div class="lw-record-header">
-        <span>Академічні групи: {{ groupNames(b) }}</span>
-        <span>
-          Викладачі:
-          @for (l of lecturerRefs(b); track l.id) {
-            <a class="ent-link" [routerLink]="['/lecturer', l.id]">{{ l.name }}</a>@if (!$last) { , }
-          } @empty { &mdash; }
+    <!-- Each name is a filter: one click and the board is about that group, lecturer or room. -->
+    <div class="tb-who">
+      @for (id of b.academicGroupIds; track id; let gi = $index) {
+        <button type="button" class="tb-name" [class.on]="isFocused('group', id)" (click)="focusOn('group', id)"
+                [title]="'Показати заняття групи ' + b.academicGroupNames[gi]">{{ b.academicGroupNames[gi] }}</button>
+      } @empty { <span class="muted">без груп</span> }
+      <span class="tb-sep">·</span>
+      @for (id of b.lecturerIds; track id; let li = $index) {
+        <span class="tb-person">
+          <button type="button" class="tb-name" [class.on]="isFocused('lecturer', id)" (click)="focusOn('lecturer', id)"
+                  [title]="'Показати заняття викладача: ' + b.lecturerNames[li]">{{ b.lecturerNames[li] }}</button>
+          <a class="ent-link-arrow" [routerLink]="['/lecturer', id]" title="Сторінка викладача">↗</a>
         </span>
-        @if (b.classStartTimeSetName) {
-          <span>Дзвінки: {{ b.classStartTimeSetName }}</span>
-        }
-      </div>
-
-      <!-- Without EDIT on the факультет the block states when and where it sits instead of offering
-           the four pickers that would change it. The pickers are the only place this board writes
-           the placement down, so a line of text takes their place rather than leaving a card that
-           names a discipline and says nothing about its пара. -->
-      @if (!canEdit()) {
-        <div class="tt-block-form">
-          <label>
-            <span>Заняття</span>
-            <span class="tt-block-place">{{ scheduledLabel(b) }}</span>
-          </label>
-        </div>
+      } @empty { <span class="muted">без викладача</span> }
+      @if (b.roomId) {
+        <span class="tb-sep">·</span>
+        <button type="button" class="tb-name" [class.on]="isFocused('room', b.roomId)" (click)="focusOn('room', b.roomId)"
+                title="Показати заняття в цій аудиторії">ауд. {{ roomNumber(b.roomId) }}</button>
       }
-      <!-- form(b) both returns and (re)seeds the block's editable state, so the selection is
-           bound through it rather than through formState directly. -->
-      @else if (form(b); as f) {
-        <div class="tt-block-form">
-          <label>
-            <span>День тижня</span>
-            <app-search-select [options]="DAY_OF_WEEK_OPTIONS" [(ngModel)]="f.dayOfWeek"
-                                [name]="b.key + '-day'" [ngModelOptions]="{ standalone: true }" />
-          </label>
-          <label>
-            <span>Час початку</span>
-            <app-search-select [options]="classStartTimeOptionsFor(b)" [(ngModel)]="f.classStartTimeId"
-                                [name]="b.key + '-slot'" [ngModelOptions]="{ standalone: true }" />
-          </label>
-          @if (computedEndTime(b); as endTime) {
-            <span class="muted">Закінчення: {{ endTime }}</span>
-          }
-          <!-- Where the class is held. Only one of the three ways leaves anything to choose here:
-               an abstract room is shared with other classes and an online class has no place at
-               all, and *which* of the three it is belongs to the workload («Призначення
-               аудиторій»), not to one occurrence of it. Offering the dropdown for those two would
-               invite a room onto a row that must store NULL. -->
-          @if (isInRoom(b)) {
-            <label>
-              <span>Аудиторія</span>
-              <app-search-select [options]="roomOptions()" [(ngModel)]="f.roomId"
-                                  [name]="b.key + '-room'" [ngModelOptions]="{ standalone: true }" />
-            </label>
-          } @else {
-            <label>
-              <span>Місце проведення</span>
-              <span class="tt-block-place">{{ placeLabel(b) }}</span>
-            </label>
-          }
-          @if (b.isBiweekly) {
-            <label>
-              <span>Парність тижня</span>
-              <app-search-select [options]="BIWEEKLY_PARITY_OPTIONS" [(ngModel)]="f.weekParity"
-                                  [name]="b.key + '-parity'" [ngModelOptions]="{ standalone: true }" />
-            </label>
-          }
+      @if (severalBells() && b.classStartTimeSetName) { <span class="muted tb-bells">{{ b.classStartTimeSetName }}</span> }
+    </div>
 
-          <div class="actions">
-            <button type="button" [disabled]="!canSave(b)" (click)="save(b)">
+    <!-- form(b) both returns and (re)seeds the block's editable state, so the selection is bound
+         through it rather than through formState directly. Without EDIT on the факультет the line
+         above already says when and where the class is, and there is nothing to choose. -->
+    @if (canEdit()) {
+      @let f = form(b);
+      <div class="tt-block-form tb-form">
+        <label class="tb-f-day">
+          <span>День тижня</span>
+          <app-search-select [options]="DAY_OF_WEEK_OPTIONS" [ngModel]="f.dayOfWeek"
+                              (ngModelChange)="f.dayOfWeek = $event; touch()"
+                              [name]="b.key + '-day'" [ngModelOptions]="{ standalone: true }" />
+        </label>
+        <label class="tb-f-time">
+          <span>Час початку@if (computedEndTime(b); as endTime) { <span class="muted"> до {{ endTime }}</span> }</span>
+          <app-search-select [options]="classStartTimeOptionsFor(b)" [ngModel]="f.classStartTimeId"
+                              (ngModelChange)="f.classStartTimeId = $event; touch()"
+                              [name]="b.key + '-slot'" [ngModelOptions]="{ standalone: true }" />
+        </label>
+        <button type="button" class="ghost tb-pick" [disabled]="!board()" (click)="openPicker(b)"
+                title="Усі дні й години з можливими порушеннями">Підібрати час…</button>
+        <!-- Where the class is held. Only one of the three ways leaves anything to choose here:
+             an abstract room is shared with other classes and an online class has no place at
+             all, and *which* of the three it is belongs to the workload («Призначення
+             аудиторій»), not to one occurrence of it. Offering the dropdown for those two would
+             invite a room onto a row that must store NULL. -->
+        @if (isInRoom(b)) {
+          <label class="tb-f-room">
+            <span>Аудиторія</span>
+            <app-search-select [options]="roomOptionsFor(b)" [ngModel]="f.roomId"
+                                (ngModelChange)="f.roomId = $event; touch()"
+                                [name]="b.key + '-room'" [ngModelOptions]="{ standalone: true }" />
+          </label>
+        } @else {
+          <label>
+            <span>Місце проведення</span>
+            <span class="tt-block-place">{{ placeLabel(b) }}</span>
+          </label>
+        }
+        @if (b.isBiweekly) {
+          <label class="tb-f-parity">
+            <span>Парність тижня</span>
+            <app-search-select [options]="BIWEEKLY_PARITY_OPTIONS" [clearable]="false" [ngModel]="f.weekParity"
+                                (ngModelChange)="f.weekParity = $event; touch()"
+                                [name]="b.key + '-parity'" [ngModelOptions]="{ standalone: true }" />
+          </label>
+        }
+
+        <div class="actions">
+          @if (dirtyKeys().has(b.key)) {
+            <button type="button" [disabled]="!canSave(b) || busy()" (click)="save(b)">
               {{ b.entryId ? 'Зберегти' : 'Запланувати' }}
             </button>
-            @if (b.entryId && canDelete()) {
-              <button type="button" class="ghost danger" (click)="remove(b)">Скасувати</button>
-            }
-          </div>
+            <button type="button" class="ghost" (click)="resetDraft(b)">Відкинути</button>
+          } @else if (b.entryId && canDelete()) {
+            <button type="button" class="ghost tb-off" [disabled]="busy()" (click)="remove(b)">Зняти з розкладу</button>
+          }
         </div>
-      }
-    </div>
+      </div>
+    }
+
+    @if (isDraftJudged(b)) {
+      <p class="tb-draft">Не збережено. {{ found.length ? 'Після збереження буде:' : 'Після збереження порушень не буде.' }}</p>
+    }
+    @if (found.length) {
+      <ul class="tb-issues">
+        @for (x of found; track $index) {
+          <li [class.hard]="x.severity === 'hard'" [class.soft]="x.severity === 'soft'">
+            @if (x.who) { <b>{{ x.who }}</b> } {{ x.text }}
+            @if (x.otherKey && !x.otherKey.startsWith('external:')) {
+              <button type="button" class="tb-link" (click)="reveal(x.otherKey, x)">показати</button>
+            }
+          </li>
+        }
+      </ul>
+    }
   </div>
 } @empty {
-  <p class="muted">Для цього факультету ще немає навантажень, що потребують розкладу.</p>
+  @if (!loading()) {
+    @if (blocks().length) {
+      <div class="card tb-none">
+        <p>Жодне заняття не відповідає фільтрам.</p>
+        <button type="button" class="ghost" (click)="clearFilters()">Очистити фільтри</button>
+      </div>
+    } @else {
+      <p class="muted">Для цього факультету ще немає навантажень, що потребують розкладу.</p>
+    }
+  }
+}
+@if (hasMore()) {
+  <div class="tb-more" (appWhenVisible)="showMore()">
+    <button type="button" class="ghost" (click)="showMore()">Показати ще ({{ shown().length - visible().length }})</button>
+  </div>
+}
+
+<!-- ── What can be done with the ticked ones ─────────────────────────────── -->
+@if (selection().size && canEdit()) {
+  <div class="tb-bar">
+    <strong>Вибрано: {{ selection().size }}</strong>
+    <button type="button" (click)="improveSelected()" [disabled]="busy()"
+            title="Знайти кращий час лише для вибраних занять; решта розкладу не зміниться">Покращити час автоматично</button>
+    <label><input type="checkbox" [checked]="keepRooms()" (change)="keepRooms.set(!keepRooms())" /> не змінювати аудиторії</label>
+    <label><input type="checkbox" [checked]="spareSaturday()" (change)="spareSaturday.set(!spareSaturday())" /> не займати суботу</label>
+    @if (colliding().length) {
+      <button type="button" class="ghost" (click)="selectColliding()"
+              title="Вибрати також заняття, з якими перетинаються вибрані: тоді можна буде рухати обидві сторони накладки">+ ті, з ким накладки ({{ colliding().length }})</button>
+    }
+    @if (canSwap()) {
+      <button type="button" class="ghost" [disabled]="busy()" (click)="swapSelected()">Поміняти місцями</button>
+    }
+    @if (selectedPlacedCount() && canDelete()) {
+      <button type="button" class="ghost tb-off" [disabled]="busy()" (click)="unscheduleSelected()">Зняти з розкладу ({{ selectedPlacedCount() }})</button>
+    }
+    <button type="button" class="ghost" (click)="clearSelection()">Скинути вибір</button>
+  </div>
+}
+
+<!-- A failed write is reported where the reader is, which after eight hundred cards is not the top. -->
+@if (actionError()) {
+  <div class="tb-toast bad" [class.above]="selection().size" role="alert">
+    <span>{{ actionError() }}</span>
+    <button type="button" class="tb-link" aria-label="Закрити" (click)="actionError.set('')">✕</button>
+  </div>
+} @else if (toast(); as t) {
+  <div class="tb-toast" [class.above]="selection().size" role="status">
+    <span>{{ t.text }}</span>
+    @if (t.key) { <button type="button" class="tb-link" (click)="reveal(t.key)">Показати</button> }
+    @if (t.undo && canUndo()) { <button type="button" class="tb-link" [disabled]="busy()" (click)="undo()">Скасувати</button> }
+    <button type="button" class="tb-link" aria-label="Закрити" (click)="toast.set(null)">✕</button>
+  </div>
+}
+
+@if (pickerBlock(); as pb) {
+  @if (board(); as brd) {
+    <app-slot-picker [board]="brd" [classKey]="pb.key" [heading]="pb.courseLabel + ' · ' + hourTypeLabel(pb.hourType)"
+                     [people]="groupNames(pb) + ' · ' + lecturerNamesLabel(pb)" [draft]="pickerDraft()" [saving]="busy()"
+                     [error]="actionError()" (chosen)="savePicked($event)" (closed)="pickerKey.set(null)" />
+  }
 }
 
 <!-- ── Generation modal ────────────────────────────────────────────────────── -->
@@ -158,7 +324,7 @@
   <div class="modal-backdrop" (click)="closeGeneration()">
     <div class="modal tt-gen-modal" (click)="$event.stopPropagation()">
       <div class="modal-header">
-        <h3>Формування розкладу</h3>
+        <h3>{{ runMode() === 'selected' ? 'Покращення вибраних занять' : 'Формування розкладу' }}</h3>
         @if (genStage() !== 'applying') {
           <button type="button" class="close" (click)="closeGeneration()">&#x2715;</button>
         }
@@ -278,19 +444,23 @@
           @if (genPlan(); as plan) {
             @if (genResult(); as res) {
               <p class="tt-gen-phase">
-                Пошук завершено за {{ (res.elapsedMs / 1000).toFixed(1) }} с
-                ({{ res.iterations }} ітерацій), f(&sigma;) = {{ res.objective.toLocaleString('uk-UA') }}
+                Пошук завершено за {{ (res.elapsedMs / 1000).toFixed(1) }} с@if (runMode() !== 'selected') {
+                ({{ res.iterations }} ітерацій), f(&sigma;) = {{ res.objective.toLocaleString('uk-UA') }}}
               </p>
 
               <div class="tt-gen-tiles">
-                <div class="tt-gen-tile good"><span class="tt-gen-value">{{ plan.creates.length }}</span>
-                  <span class="tt-gen-label">Нових занять</span></div>
+                @if (plan.creates.length || runMode() !== 'selected') {
+                  <div class="tt-gen-tile good"><span class="tt-gen-value">{{ plan.creates.length }}</span>
+                    <span class="tt-gen-label">Нових занять</span></div>
+                }
                 <div class="tt-gen-tile"><span class="tt-gen-value">{{ plan.updates.length }}</span>
                   <span class="tt-gen-label">Переміщено</span></div>
                 <div class="tt-gen-tile"><span class="tt-gen-value">{{ plan.unchanged }}</span>
                   <span class="tt-gen-label">Без змін</span></div>
-                <div class="tt-gen-tile"><span class="tt-gen-value">{{ plan.kept }}</span>
-                  <span class="tt-gen-label">Не змінювались</span></div>
+                @if (runMode() !== 'selected') {
+                  <div class="tt-gen-tile"><span class="tt-gen-value">{{ plan.kept }}</span>
+                    <span class="tt-gen-label">Не змінювались</span></div>
+                }
                 @if (plan.unresolved.length) {
                   <div class="tt-gen-tile bad"><span class="tt-gen-value">{{ plan.unresolved.length }}</span>
                     <span class="tt-gen-label">Не переплановано</span></div>
@@ -304,12 +474,25 @@
                 </p>
               }
 
-              <p class="muted tt-gen-meta">
-                Накладки: викладачі {{ res.violations.lecturerConflicts }} ·
-                групи {{ res.violations.groupConflicts }} ·
-                аудиторії {{ res.violations.roomConflicts }}. Вікна: викладачі
-                {{ res.violations.lecturerWindows }} · групи {{ res.violations.groupWindows }}.
-              </p>
+              @if (genImpact(); as im) {
+                <!-- The board's own figures rather than the search's: they count every rule the cards
+                     do, over the whole faculty, before and after. -->
+                <table class="tt-gen-table tb-impact">
+                  <thead><tr><th>Розклад факультету</th><th>зараз</th><th>після змін</th></tr></thead>
+                  <tbody>
+                    @for (l of impactLines(im); track l.label) {
+                      <tr [class.better]="l.after < l.before" [class.worse]="l.after > l.before">
+                        <td>{{ l.label }}</td><td>{{ l.before }}</td><td>{{ l.after }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              }
+
+              @if (runMode() === 'selected' && planChangeCount() === 0) {
+                <p class="tb-draft">Кращого часу для вибраних занять не знайдено: вони вже стоять якнайкраще
+                  серед решти розкладу. @if (colliding().length) { Спробуйте вибрати також заняття, з якими вони перетинаються, — кнопкою «+ ті, з ким накладки». }</p>
+              }
 
               @if (res.unplaced.length) {
                 <ul class="gen-issues warn-list">
@@ -338,32 +521,34 @@
                 </ul>
               }
 
-              <details class="gen-load">
+              @if (planChangeCount()) {
+              <details class="gen-load" [open]="runMode() === 'selected'">
                 <summary>Показати зміни ({{ planChangeCount() }})</summary>
                 <table class="table gen-table">
                   <thead>
-                    <tr><th>Дисципліна</th><th>Тип</th><th>Групи</th><th>Дія</th></tr>
+                    <tr><th>Дисципліна</th><th>Групи</th><th>Було</th><th>Стане</th></tr>
                   </thead>
                   <tbody>
                     @for (c of plan.creates; track c.block.key) {
                       <tr>
-                        <td>{{ c.block.courseLabel }}</td>
-                        <td>{{ hourTypeLabel(c.block.hourType) }}</td>
+                        <td>{{ c.block.courseLabel }} · {{ hourTypeLabel(c.block.hourType) }}</td>
                         <td class="cell-info">{{ groupNames(c.block) }}</td>
-                        <td>додати: {{ dayLabel(c.placement.dayOfWeek) }}</td>
+                        <td class="muted">не заплановано</td>
+                        <td>{{ placementLabel(c.block, c.placement) }}</td>
                       </tr>
                     }
                     @for (c of plan.updates; track c.block.key) {
                       <tr>
-                        <td>{{ c.block.courseLabel }}</td>
-                        <td>{{ hourTypeLabel(c.block.hourType) }}</td>
+                        <td>{{ c.block.courseLabel }} · {{ hourTypeLabel(c.block.hourType) }}</td>
                         <td class="cell-info">{{ groupNames(c.block) }}</td>
-                        <td>перенести: {{ dayLabel(c.placement.dayOfWeek) }}</td>
+                        <td>{{ scheduledLabel(c.block) }}</td>
+                        <td>{{ placementLabel(c.block, c.placement) }}</td>
                       </tr>
                     }
                   </tbody>
                 </table>
               </details>
+              }
 
               <div class="actions">
                 <!-- Unreachable without EDIT — the modal only opens from a panel that is not drawn
@@ -388,7 +573,7 @@
 
         @case ('done') {
           <p class="tt-gen-phase">Розклад збережено.</p>
-          <p class="muted">Записів змінено: {{ applyDone() }}.</p>
+          <p class="muted">Записів змінено: {{ applyDone() }}. Повернути все як було можна кнопкою «Скасувати останню зміну».</p>
           <div class="actions">
             <button type="button" (click)="closeGeneration()">Закрити</button>
           </div>

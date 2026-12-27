@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { compareUk } from './sort';
 import { DepartmentWorkloadSummary } from './department-workload-summary';
+import { mutationError } from './wording';
 
 /** The taught hour types a course-count constraint can be scoped to. */
 const HOUR_TYPES = ['LECTURE', 'PRACTICAL', 'LAB'] as const;
@@ -437,7 +438,7 @@ export class LecturerConstraintList implements OnInit, OnChanges {
         const res = d.lecturers.updateLecturer;
         block.saving.set(false);
         if (res.isSuccess) this.load(block.id);
-        else block.error.set(res.errorStatus || 'Помилка операції');
+        else block.error.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => { block.saving.set(false); block.error.set(e.message); }
     });

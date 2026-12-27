@@ -20,8 +20,8 @@
     </div>
     <div class="cp-tile">
       <span class="cp-tile-label">Строк навчання</span>
-      <strong>{{ plan.years }} курс(ів)</strong>
-      <span class="muted">{{ plan.lastSemester }} семестр(ів)</span>
+      <strong>{{ plan.years | count: 'курс' : 'курси' : 'курсів' }}</strong>
+      <span class="muted">{{ plan.lastSemester | count: 'семестр' : 'семестри' : 'семестрів' }}</span>
     </div>
   </div>
 

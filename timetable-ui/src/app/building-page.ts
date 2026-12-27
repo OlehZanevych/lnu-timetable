@@ -7,6 +7,10 @@ import { AccessLevel, allows, maxLevel } from './access-level';
 import { SearchSelect, Option } from './search-select';
 import { ROOM_KIND_OPTIONS, toOptions } from './entities';
 import { sectionNav } from './section-route';
+import { mutationError } from './wording';
+import { ConfirmService } from './confirm-dialog';
+import { FormFields, formInput } from './form-input';
+import { CountPipe } from './count-pipe';
 
 type BuildingSection = 'info' | 'rooms';
 
@@ -31,16 +35,22 @@ interface Building {
   rooms: Room[];
 }
 
+const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['address', 'city', 'postalCode'] };
+const ROOM_FIELDS: FormFields = {
+  required: { number: 'Номер' }, optional: ['name', 'capacity', 'kind', 'facultyId', 'buildingId'], numbers: ['capacity']
+};
+
 @Component({
   selector: 'app-building-page',
   templateUrl: './building-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterLink, FormsModule, SearchSelect]
+  imports: [RouterLink, FormsModule, SearchSelect, CountPipe]
 })
 export class BuildingPage implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   auth = inject(AuthService);
 
   readonly buildingId: string = this.route.snapshot.paramMap.get('id')!;
@@ -175,16 +185,14 @@ export class BuildingPage implements OnInit {
   }
 
   saveEdit() {
-    const input: Record<string, any> = {};
-    for (const f of ['name', 'address', 'city', 'postalCode']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
     const q = `mutation($id: ID!, $input: BuildingInputPayload!) { buildings { updateBuilding(id: $id, building: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: this.buildingId, input }).subscribe({
       next: (d: any) => {
         const res = d.buildings.updateBuilding;
         if (res.isSuccess) { this.closeEdit(); this.loadBuilding(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });
@@ -208,7 +216,7 @@ export class BuildingPage implements OnInit {
       next: (d: any) => {
         const res = d.buildings.deleteBuilding;
         if (res.isSuccess) this.router.navigate(['/building']);
-        else this.deleteError.set(res.errorStatus || 'Помилка видалення');
+        else this.deleteError.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.deleteError.set(e.message)
     });
@@ -244,14 +252,9 @@ export class BuildingPage implements OnInit {
   }
 
   saveRoom() {
-    const input: Record<string, any> = {};
-    const fields = ['number', 'name', 'capacity', 'kind', 'facultyId', 'buildingId'];
-    for (const f of fields) {
-      const v = this.roomForm[f];
-      if (v === undefined || v === null || v === '') continue;
-      input[f] = f === 'capacity' ? Number(v) : v;
-    }
     const id = this.editingRoomId();
+    const { input, problem } = formInput(this.roomForm, ROOM_FIELDS, id !== null);
+    if (problem) { this.roomError.set(problem); return; }
     const op = id ? 'updateRoom' : 'createRoom';
     const q = id
       ? `mutation($id: ID!, $input: RoomInputPayload!) { rooms { updateRoom(id: $id, room: $input) { isSuccess errorStatus } } }`
@@ -260,19 +263,24 @@ export class BuildingPage implements OnInit {
       next: (d: any) => {
         const res = d.rooms[op];
         if (res.isSuccess) { this.closeRoom(); this.loadBuilding(); }
-        else this.roomError.set(res.errorStatus || 'Помилка операції');
+        else this.roomError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.roomError.set(e.message)
     });
   }
 
-  deleteRoom(room: Room) {
+  async deleteRoom(room: Room) {
+    if (!await this.confirm.ask({
+      title: 'Видалення аудиторії', question: 'Видалити аудиторію?',
+      subject: [room.number, room.name].filter(Boolean).join(' — '),
+      warning: 'Усі заняття, призначені в цю аудиторію, зникнуть із розкладу разом із нею.'
+    })) return;
     const q = `mutation($id: ID!) { rooms { deleteRoom(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: room.id }).subscribe({
       next: (d: any) => {
         const res = d.rooms.deleteRoom;
         if (res.isSuccess) this.loadBuilding();
-        else this.error.set(res.errorStatus || 'Помилка видалення');
+        else this.error.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.error.set(e.message)
     });

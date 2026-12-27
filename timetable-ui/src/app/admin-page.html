@@ -208,12 +208,11 @@
   Рівні: <strong>Редагування</strong> — створення та зміна без видалення;
   <strong>Повний доступ</strong> — те саме плюс видалення;
   <strong>Керування доступом</strong> — те саме плюс право надавати доступ іншим у межах цього
-  ресурсу. Надати можна лише те, що маєте самі. <code>GLOBAL</code> — рівень усієї системи;
-  <code>GLOBAL</code> + «Керування доступом» і є адміністратор.
+  ресурсу. Надати можна лише те, що маєте самі. «Керування доступом» до всієї системи і є права адміністратора.
 </p>
 <p class="muted">
   Цю саму панель деканат і завідувачі кафедр бачать на вкладці «Доступ» сторінки факультету
-  та кафедри — тут її можна навести на будь-який ресурс за типом та ідентифікатором.
+  та кафедри — тут можна вибрати будь-який ресурс.
 </p>
 
 <div class="card" style="padding: 16px 20px;">
@@ -222,16 +221,18 @@
   <form class="entity-form">
     <label>
       <span>Тип ресурсу *</span>
-      <select [(ngModel)]="target.resourceType" name="targetResourceType">
-        @for (rt of resourceTypes; track rt) {
-          <option [value]="rt">{{ rt }}</option>
-        }
-      </select>
+      <app-search-select [options]="resourceTypes" [clearable]="false" [(ngModel)]="target.resourceType"
+                         (ngModelChange)="loadTargets()" name="targetResourceType" />
     </label>
     @if (target.resourceType !== 'GLOBAL') {
-      <label>
-        <span>ID ресурсу *</span>
-        <input type="text" [(ngModel)]="target.resourceId" name="targetResourceId" />
+      <label style="flex: 2 1 320px">
+        @if (targetOptions(); as options) {
+          <span>До чого саме *</span>
+          <app-search-select [options]="options" [(ngModel)]="target.resourceId" name="targetResourceId" placeholder="Почніть вводити назву" />
+        } @else {
+          <span>Номер запису (ID) *</span>
+          <input type="text" [(ngModel)]="target.resourceId" name="targetResourceId" />
+        }
       </label>
     }
     <div class="actions">
@@ -243,6 +244,6 @@
 @if (activeTarget(); as t) {
   <div style="margin-top: 16px;">
     <app-resource-access [resourceType]="t.resourceType" [resourceId]="t.resourceId"
-                         [resourceLabel]="t.resourceType === 'GLOBAL' ? 'усю систему' : (t.resourceType + ' #' + t.resourceId)" />
+                         [resourceLabel]="t.label" />
   </div>
 }

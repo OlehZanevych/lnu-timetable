@@ -8,8 +8,10 @@
   <div>
     <h2>{{ m.label }}</h2>
     <p class="muted">
-      {{ visibleRows().length }} запис(ів)
-      @if (search) { &middot; з {{ rows().length }} }
+      @if (!loaded()) { Завантаження&hellip; } @else {
+        {{ recordsUk(visibleRows().length) }}
+        @if (search) { &middot; з {{ rows().length }} }
+      }
     </p>
   </div>
   @if (canShowCreate) {
@@ -21,18 +23,29 @@
   <p class="error">{{ error() }}</p>
 }
 
-<div class="card">
+@if (offersSearch) {
+  <div class="section-filter">
+    <input type="search" class="section-filter-search" placeholder="Пошук у таблиці" aria-label="Пошук у таблиці"
+           [ngModel]="search" (ngModelChange)="setSearch($event)" />
+  </div>
+}
+
+<div class="card table-card">
   <table>
     <thead>
       <tr>
         @for (f of tableFields; track f.name) {
-          <th>{{ f.label }}</th>
+          <th [attr.aria-sort]="sort()?.field === f.name ? (sort()?.dir === 1 ? 'ascending' : 'descending') : null">
+            <button type="button" class="th-sort" title="Сортувати за цим стовпцем" (click)="sortBy(f)">
+              {{ f.label }}<span class="th-arrow">{{ sort()?.field === f.name ? (sort()?.dir === 1 ? '▲' : '▼') : '' }}</span>
+            </button>
+          </th>
         }
         <th></th>
       </tr>
     </thead>
     <tbody>
-      @for (row of visibleRows(); track row.id) {
+      @for (row of drawnRows(); track row.id) {
         <tr>
           @for (f of tableFields; track f.name) {
             <td>
@@ -60,7 +73,9 @@
       } @empty {
         <tr>
           <td [attr.colspan]="tableFields.length + 1" class="muted">
-            @if (filteredToNothing()) {
+            @if (!loaded()) {
+              Завантаження&hellip;
+            } @else if (filteredToNothing()) {
               За запитом «{{ search }}» нічого не знайдено.
             } @else if (canShowCreate) {
               Даних ще немає &mdash; натисніть &laquo;Додати&raquo;.
@@ -73,12 +88,15 @@
     </tbody>
   </table>
 </div>
+@if (drawnRows().length < visibleRows().length) {
+  <p class="muted" (appWhenVisible)="drawMore()">Показано {{ drawnRows().length }} з {{ visibleRows().length }}&hellip;</p>
+}
 
 @if (showForm()) {
   <div class="modal-backdrop" (click)="reset()">
     <div class="modal" (click)="$event.stopPropagation()">
       <div class="modal-header">
-        <h3>{{ editingId() ? 'Редагування' : 'Новий запис' }}: {{ m.name }}</h3>
+        <h3>{{ editingId() ? 'Редагування' : 'Новий запис' }}: {{ m.one }}</h3>
         <button type="button" class="close" (click)="reset()">✕</button>
       </div>
 

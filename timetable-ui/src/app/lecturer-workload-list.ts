@@ -11,6 +11,10 @@ import { CONTROL_FORM_OPTIONS, DURATION_HOURS_OPTIONS, HOUR_TYPE_OPTIONS, TEACHI
 import { compareUk } from './sort';
 import { GenIssue, GenLecturer, GenResult, GenWorkload, generateWorkloads } from './workload-generator';
 import { CourseTagRef, courseLabel } from './course-label';
+import { mutationError } from './wording';
+import { ConfirmService } from './confirm-dialog';
+import { CountPipe } from './count-pipe';
+import { WhenVisible, portions } from './when-visible';
 
 interface GroupRef {
   id: string;
@@ -186,10 +190,11 @@ const HOUR_TYPE_ORDER = ['LECTURE', 'PRACTICAL', 'LAB', 'CONSULTATION', 'ASSESSM
   selector: 'app-lecturer-workload-list',
   templateUrl: './lecturer-workload-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, MultiSelect, SearchSelect]
+  imports: [FormsModule, RouterLink, MultiSelect, SearchSelect, CountPipe, WhenVisible]
 })
 export class LecturerWorkloadList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
 
   @Input() departmentId!: string;
@@ -247,6 +252,42 @@ export class LecturerWorkloadList implements OnInit, OnChanges {
 
   /** The working curriculum items for this department, grouped for display (see interfaces above). */
   groups = computed(() => this.buildGroups(this.rawItems()));
+
+  search = signal('');
+  /** Only what still needs somebody: a позиція with no навантаження yet, or one nobody is named on. */
+  onlyUnassigned = signal(false);
+
+  /** True when nothing is being looked for, or `text` holds every word and `workloads` still need somebody. */
+  private matches(text: (string | undefined)[], workloads: Workload[]): boolean {
+    if (this.onlyUnassigned() && workloads.length && workloads.every((w) => this.lecturerRefs(w).length)) return false;
+    const words = this.search().toLocaleLowerCase('uk').split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const all = [...text, ...workloads.flatMap((w) => this.lecturerRefs(w).map((l) => l.name))].join(' ').toLocaleLowerCase('uk');
+    return words.every((word) => all.includes(word));
+  }
+
+  visibleCombined = computed(() => this.combinedItems().filter((c) => this.matches(
+    [this.combinedCourseRef(c)?.label, this.combinedSummaryTail(c), this.combinedMembersLabel(c)], c.workloads)));
+
+  /**
+   * Narrowed позиція by позиція rather than card by card, so that searching for a викладач leaves
+   * only that person's lines instead of every line of each discipline they touch. A match on the
+   * discipline or the programme keeps the whole card.
+   */
+  visibleGroups = computed<CurriculumItemGroup[]>(() => {
+    const out: CurriculumItemGroup[] = [];
+    for (const group of this.groups()) {
+      const course = courseLabel(group.course.name, group.course.tags, group.course.semester);
+      const hoursGroups = group.hoursGroups
+        .map((hg) => ({ ...hg, items: hg.items.filter((wci) => this.matches(
+          [course, group.degreeProgram.name, this.hourTypeLabel(hg.hourType), wci.course?.name,
+           this.academicGroupNames(wci.academicGroups)], wci.workloads)) }))
+        .filter((hg) => hg.items.length);
+      if (hoursGroups.length) out.push({ ...group, hoursGroups });
+    }
+    return out;
+  });
+  groupPortions = portions(this.visibleGroups, 12);
 
   showForm = signal(false);
   editingId = signal<string | null>(null);
@@ -1060,7 +1101,7 @@ export class LecturerWorkloadList implements OnInit, OnChanges {
     this.gql.request(q, id ? { id, input } : { input }).subscribe({
       next: (d: any) => {
         const res = d.lecturerWorkloads[op];
-        if (!res.isSuccess) { this.formError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.formError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         const workloadId = id ?? res.data?.id;
         if (!workloadId) { this.closeForm(); this.loadAll(); return; }
         this.reconcileCandidates(String(workloadId));
@@ -1128,7 +1169,7 @@ export class LecturerWorkloadList implements OnInit, OnChanges {
           .find((r) => !r.isSuccess);
         if (failed) {
           // The workload itself saved; only part of the pool didn't.
-          this.formError.set(`Навантаження збережено, але кандидатів оновлено не повністю: ${failed.errorStatus || 'помилка'}`);
+          this.formError.set(`Навантаження збережено, але кандидатів оновлено не повністю: ${mutationError(failed.errorStatus, 'помилка')}`);
           this.loadAll();
           return;
         }
@@ -1325,7 +1366,7 @@ export class LecturerWorkloadList implements OnInit, OnChanges {
           .filter((r) => !r.isSuccess);
         this.genApplying.set(false);
         if (failed.length) {
-          this.genError.set(`Застосовано частково: ${failed.length} з ${results.length} записів не оновлено (${failed[0].errorStatus || 'помилка'}).`);
+          this.genError.set(`Застосовано частково: ${failed.length} з ${results.length} записів не оновлено (${mutationError(failed[0].errorStatus, 'помилка')}).`);
         }
         this.loadAll();
       },
@@ -1333,19 +1374,24 @@ export class LecturerWorkloadList implements OnInit, OnChanges {
     });
   }
 
-  remove(w: Workload) {
+  async remove(w: Workload) {
     // A навантаження carries its candidates, its pairings and every timetable entry placed for it,
     // so removing one is a delete in the full sense and asks for «Повний доступ», not «Редагування».
     if (!this.canDelete()) {
       this.error.set('Видалення навантаження потребує рівня доступу «Повний доступ» до кафедри.');
       return;
     }
+    if (!await this.confirm.ask({
+      title: 'Видалення навантаження', question: 'Видалити навантаження?',
+      subject: this.lecturerRefs(w).map((l) => l.name).join(', ') || 'без призначених викладачів',
+      warning: 'Разом із ним зникнуть його заняття в розкладі, розподіл студентів і перелік кандидатів.'
+    })) return;
     const q = `mutation($id: ID!) { lecturerWorkloads { deleteLecturerWorkload(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: w.id }).subscribe({
       next: (d: any) => {
         const res = d.lecturerWorkloads.deleteLecturerWorkload;
         if (res.isSuccess) this.loadAll();
-        else this.error.set(res.errorStatus || 'Помилка видалення');
+        else this.error.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.error.set(e.message)
     });

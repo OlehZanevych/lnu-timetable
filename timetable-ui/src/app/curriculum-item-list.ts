@@ -10,6 +10,10 @@ import { CONTROL_FORM_OPTIONS, HOUR_TYPE_OPTIONS, toOptions } from './entities';
 import { CurriculumSummary } from './curriculum-summary';
 import { PlanHourType, PlanItemInput, buildCurriculumPlan } from './curriculum-plan';
 import { CourseTagRef, courseLabel } from './course-label';
+import { mutationError } from './wording';
+import { ConfirmService } from './confirm-dialog';
+import { CountPipe } from './count-pipe';
+import { formInput } from './form-input';
 // `curriculum-report`, `pdf-fonts` and `workload-report` are imported dynamically in
 // downloadPlan(): see the comment there for why the PDF engine is kept out of the main bundle.
 
@@ -82,10 +86,11 @@ const toPlanItem = (item: CurriculumItem): PlanItemInput => {
   selector: 'app-curriculum-item-list',
   templateUrl: './curriculum-item-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect, CurriculumSummary]
+  imports: [FormsModule, RouterLink, SearchSelect, CurriculumSummary, CountPipe]
 })
 export class CurriculumItemList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
   private settings = inject(GlobalPropertiesService);
 
@@ -440,11 +445,13 @@ export class CurriculumItemList implements OnInit, OnChanges {
       this.formError.set(`Цю дисципліну можна планувати лише на семестр ${this.fixedSemester()}.`);
       return;
     }
-    const input: Record<string, any> = { degreeProgramId: this.degreeProgramId, hours: this.buildHoursInput() };
-    if (this.form['courseId']) input['courseId'] = this.form['courseId'];
-    if (this.form['controlForm']) input['controlForm'] = this.form['controlForm'];
-    if (this.form['semester'] !== undefined && this.form['semester'] !== '') input['semester'] = Number(this.form['semester']);
-    if (this.form['ectsCredits'] !== undefined && this.form['ectsCredits'] !== '') input['ectsCredits'] = Number(this.form['ectsCredits']);
+    const { input, problem } = formInput(this.form, {
+      required: { courseId: 'Дисципліна', semester: 'Семестр', controlForm: 'Форма контролю', ectsCredits: 'Кредити ECTS' },
+      numbers: ['semester', 'ectsCredits']
+    }, true);
+    if (problem) { this.formError.set(problem); return; }
+    input['degreeProgramId'] = this.degreeProgramId;
+    input['hours'] = this.buildHoursInput();
 
     const id = this.editingId();
     const op = id ? 'updateCurriculumItem' : 'createCurriculumItem';
@@ -456,7 +463,7 @@ export class CurriculumItemList implements OnInit, OnChanges {
       next: (d: any) => {
         const res = d.curriculumItems[op];
         if (res.isSuccess) { this.closeForm(); this.loadItems(); }
-        else this.formError.set(res.errorStatus || 'Помилка операції');
+        else this.formError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.formError.set(e.message)
     });
@@ -530,13 +537,18 @@ export class CurriculumItemList implements OnInit, OnChanges {
     }
   }
 
-  remove(item: CurriculumItem) {
+  async remove(item: CurriculumItem) {
+    if (!await this.confirm.ask({
+      title: 'Вилучення з навчального плану', question: 'Вилучити позицію з плану?',
+      subject: `${item.course ? courseLabel(item.course.name, item.course.tags, item.course.semester) : '—'}, ${item.semester} семестр`,
+      warning: 'Разом із нею зникнуть позиції робочого плану, навантаження викладачів і заняття в розкладі, створені на її основі.'
+    })) return;
     const q = `mutation($id: ID!) { curriculumItems { deleteCurriculumItem(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: item.id }).subscribe({
       next: (d: any) => {
         const res = d.curriculumItems.deleteCurriculumItem;
         if (res.isSuccess) this.loadItems();
-        else this.error.set(res.errorStatus || 'Помилка видалення');
+        else this.error.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.error.set(e.message)
     });

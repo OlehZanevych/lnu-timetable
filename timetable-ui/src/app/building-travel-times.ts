@@ -8,6 +8,7 @@ import { NoAccessCard } from './access-gate';
 import { anywhereNeed } from './access-need';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { compareUk } from './sort';
+import { countUk, mutationError } from './wording';
 
 interface BuildingRef {
   id: string;
@@ -239,8 +240,8 @@ export class BuildingTravelTimesPage implements OnInit {
     }
     if (bad || forbiddenClears) {
       const parts = [];
-      if (bad) parts.push(`${bad} комірк(и) містять не ціле число хвилин`);
-      if (forbiddenClears) parts.push(`${forbiddenClears} комірк(и) очищено без права видалення`);
+      if (bad) parts.push(`потрібне ціле число хвилин (${countUk(bad, 'комірка', 'комірки', 'комірок')})`);
+      if (forbiddenClears) parts.push(`для очищення потрібне право видалення (${countUk(forbiddenClears, 'комірка', 'комірки', 'комірок')})`);
       this.saveError.set(`Не збережено: ${parts.join('; ')}.`);
       return;
     }
@@ -253,7 +254,7 @@ export class BuildingTravelTimesPage implements OnInit {
         const failed = results.filter((r) => r && !r.isSuccess);
         this.saving.set(false);
         if (failed.length) {
-          this.saveError.set(`${failed.length} з ${results.length} змін не збережено (${failed[0].errorStatus || 'помилка'}).`);
+          this.saveError.set(`${failed.length} з ${results.length} змін не збережено (${mutationError(failed[0].errorStatus, 'помилка')}).`);
         } else {
           this.saved.set(results.length);
         }

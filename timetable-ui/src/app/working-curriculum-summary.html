@@ -15,7 +15,7 @@
     <div class="cp-tile">
       <span class="cp-tile-label">Кафедр-виконавців</span>
       <strong>{{ plan.departments.length }}</strong>
-      <span class="muted">{{ plan.positions.length }} позицій РНП</span>
+      <span class="muted">{{ plan.positions.length | count: 'позиція' : 'позиції' : 'позицій' }} РНП</span>
     </div>
     <div class="cp-tile">
       <span class="cp-tile-label">Планових годин кафедр</span>

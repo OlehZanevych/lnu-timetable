@@ -5,6 +5,7 @@ import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { compareUk } from './sort';
 import { TimeSelect } from './time-select';
+import { mutationError } from './wording';
 
 /**
  * The four restriction kinds, matching timetable_constraint_type in schema.sql. Each applies
@@ -501,7 +502,7 @@ export class TimetableConstraintList implements OnInit, OnChanges {
         const res = d[m.namespace][`update${m.entity}`];
         block.saving.set(false);
         if (res.isSuccess) this.load(block.id);
-        else block.error.set(res.errorStatus || 'Помилка операції');
+        else block.error.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => { block.saving.set(false); block.error.set(e.message); }
     });

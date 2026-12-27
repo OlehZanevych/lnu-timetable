@@ -18,6 +18,16 @@ public class MutationDefinition {
     private final List<NestedListDefinition> nestedLists = new ArrayList<>();
     private final List<ManyToManyDefinition> manyToManyLists = new ArrayList<>();
 
+    /**
+     * A value the database refuses — out of a {@code CHECK}'s range, too long, or missing. Every
+     * generated create and update can answer this, so it is added here rather than repeated in each
+     * config: a mutation that forgot it would go back to reporting a bad number as a missing row.
+     */
+    public static final String INVALID_VALUE = "INVALID_VALUE";
+
+    /** A row that something else still refers to through an {@code ON DELETE RESTRICT} foreign key. */
+    public static final String IN_USE = "IN_USE";
+
     public MutationDefinition(String name) {
         this.name = name;
     }
@@ -104,7 +114,15 @@ public class MutationDefinition {
     public Class<?> getEntityClass() { return entityClass; }
     public MutationType getMutationType() { return mutationType; }
     public List<String> getInputFields() { return inputFields; }
-    public List<ErrorStatus> getErrorStatuses() { return errorStatuses; }
+    /** The statuses the config declared, and the one that comes with the kind of mutation. */
+    public List<ErrorStatus> getErrorStatuses() {
+        List<ErrorStatus> all = new ArrayList<>(errorStatuses);
+        ErrorStatus own = mutationType == MutationType.DELETE
+            ? new ErrorStatus(IN_USE, "The record is still used elsewhere and cannot be deleted")
+            : new ErrorStatus(INVALID_VALUE, "A value is out of range, too long or missing");
+        if (all.stream().noneMatch(s -> s.name().equals(own.name()))) all.add(own);
+        return all;
+    }
     public List<NestedListDefinition> getNestedLists() { return nestedLists; }
     public List<ManyToManyDefinition> getManyToManyLists() { return manyToManyLists; }
 

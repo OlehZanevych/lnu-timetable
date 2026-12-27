@@ -63,12 +63,12 @@
             <div class="cp-tile" [class.over]="s.curriculumItems > 0 && s.positions === 0">
               <span class="cp-tile-label">Кафедри-виконавці</span>
               <strong>{{ s.departments }}</strong>
-              <span class="muted">{{ s.positions }} позицій РНП</span>
+              <span class="muted">{{ s.positions | count: 'позиція' : 'позиції' : 'позицій' }} РНП</span>
             </div>
             <div class="cp-tile">
               <span class="cp-tile-label">Викладачі та групи</span>
               <strong>{{ s.lecturers }} викл.</strong>
-              <span class="muted">{{ s.groups }} груп &middot; {{ s.scheduledClasses }} занять у розкладі</span>
+              <span class="muted">{{ s.groups | count: 'група' : 'групи' : 'груп' }} &middot; {{ s.scheduledClasses | count: 'заняття' : 'заняття' : 'занять' }} у розкладі</span>
             </div>
           </div>
         </div>
@@ -260,7 +260,7 @@
         <div class="page-header">
           <div>
             <h2>Робочі навчальні плани</h2>
-            <p class="muted">{{ deliveries().length }} позицій РНП</p>
+            <p class="muted">{{ deliveries().length | count: 'позиція' : 'позиції' : 'позицій' }} РНП</p>
           </div>
           @if (canAddDeliveries()) {
             <button type="button" [disabled]="!hoursBlockOptions().length" (click)="openWciCreate()">
@@ -340,7 +340,7 @@
           <div>
             <h2>Розклад занять</h2>
             @let wt = workloadTotals();
-            <p class="muted">{{ wt.scheduled }} занять за {{ wt.workloads }} навантаженнями</p>
+            <p class="muted">{{ wt.scheduled | count: 'заняття' : 'заняття' : 'занять' }} за {{ wt.workloads | count: 'навантаженням' : 'навантаженнями' : 'навантаженнями' }}</p>
           </div>
         </div>
 
@@ -428,8 +428,8 @@
             <h2>Навантаження викладачів</h2>
             @let wt = workloadTotals();
             <p class="muted">
-              {{ wt.workloads }} навантаж. &middot; {{ wt.lecturers }} викладач(ів) &middot;
-              {{ wt.scheduled }} занять у розкладі
+              {{ wt.workloads | count: 'навантаження' : 'навантаження' : 'навантажень' }} &middot; {{ wt.lecturers | count: 'викладач' : 'викладачі' : 'викладачів' }} &middot;
+              {{ wt.scheduled | count: 'заняття' : 'заняття' : 'занять' }} у розкладі
               @if (wt.unassigned) { &middot; <span class="wv-unassigned">{{ wt.unassigned }} без викладача</span> }
             </p>
           </div>
@@ -496,7 +496,7 @@
         <div class="page-header cp-subheader">
           <div>
             <h3>Позиції РНП</h3>
-            <p class="muted">{{ deliveries().length }} позицій &mdash; кожній можна додати навантаження</p>
+            <p class="muted">{{ deliveries().length | count: 'позиція' : 'позиції' : 'позицій' }} &mdash; кожній можна додати навантаження</p>
           </div>
         </div>
 
@@ -961,13 +961,13 @@
       <p class="confirm-text">
         Видалити навантаження<br>
         <strong>{{ card.degreeProgramName }}, {{ card.semester }} сем., {{ hourTypeLabel(card.hourType) }}</strong><br>
-        @if (card.lecturerNames) { викладач(і): {{ card.lecturerNames }} }
+        @if (card.lecturerNames) { викладає: {{ card.lecturerNames }} }
         @else { <span class="muted">без призначених викладачів</span> }
       </p>
 
       <p class="confirm-text error">
         Разом з ним буде видалено:
-        @if (card.scheduledClasses) { {{ card.scheduledClasses }} занять із розкладу, }
+        @if (card.scheduledClasses) { {{ card.scheduledClasses | count: 'заняття' : 'заняття' : 'занять' }} із розкладу, }
         розподіл студентів між керівниками та перелік кандидатів на це навантаження
         (використовується автоматичним формуванням).
       </p>
@@ -1001,8 +1001,8 @@
         <p class="confirm-text error">
           Разом з нею буде видалено:
           {{ cascade.working }} позиц. РНП,
-          {{ cascade.workloads }} навантаж.,
-          {{ cascade.entries }} занять у розкладі.
+          {{ cascade.workloads | count: 'навантаження' : 'навантаження' : 'навантажень' }},
+          {{ cascade.entries | count: 'заняття' : 'заняття' : 'занять' }} у розкладі.
         </p>
       }
       <p class="confirm-text"><span class="muted">Цю дію неможливо скасувати.</span></p>
@@ -1033,8 +1033,8 @@
 
       @if (row.workloadCount || row.scheduledClasses) {
         <p class="confirm-text error">
-          Разом з нею буде видалено: {{ row.workloadCount }} навантаж.,
-          {{ row.scheduledClasses }} занять у розкладі.
+          Разом з нею буде видалено: {{ row.workloadCount | count: 'навантаження' : 'навантаження' : 'навантажень' }},
+          {{ row.scheduledClasses | count: 'заняття' : 'заняття' : 'занять' }} у розкладі.
         </p>
       }
       <p class="confirm-text"><span class="muted">Цю дію неможливо скасувати.</span></p>
