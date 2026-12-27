@@ -12,6 +12,7 @@ import {
 } from './working-curriculum-plan';
 import type { CurriculumDegreeProgram } from './curriculum-item-list';
 import { courseTagNames } from './course-label';
+import { CountPipe } from './count-pipe';
 // `working-curriculum-report`, `pdf-fonts` and `workload-report` are imported dynamically in
 // downloadPlan(): see the comment there for why the PDF engine is kept out of the main bundle.
 
@@ -34,7 +35,7 @@ import { courseTagNames } from './course-label';
   selector: 'app-working-curriculum-view',
   templateUrl: './working-curriculum-view.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect, WorkingCurriculumSummary]
+  imports: [FormsModule, RouterLink, SearchSelect, WorkingCurriculumSummary, CountPipe]
 })
 export class WorkingCurriculumView implements OnInit, OnChanges {
   private gql = inject(GraphqlService);

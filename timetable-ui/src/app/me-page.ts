@@ -17,6 +17,7 @@ import { LecturerStats, STAT_HOUR_TYPES, StatItem, computeStats } from './worklo
 import { loadDepartmentWorkloads } from './workload-tree';
 import { courseLabel } from './course-label';
 import { sectionNav } from './section-route';
+import { CountPipe } from './count-pipe';
 
 /** Which tab is open. Which of them exist at all depends on who the account belongs to. */
 type DeskSection = 'workload' | 'curriculum' | 'timetable';
@@ -102,7 +103,7 @@ const WHOLE_YEAR = '';
   selector: 'app-me-page',
   templateUrl: './me-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect, TimetableView]
+  imports: [FormsModule, RouterLink, SearchSelect, TimetableView, CountPipe]
 })
 export class MyDeskPage implements OnInit {
   private gql = inject(GraphqlService);

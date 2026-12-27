@@ -6,7 +6,7 @@
     <div>
       <h2>Зведене навантаження кафедри</h2>
       <p class="muted">
-        {{ stats().length }} викладачів &middot; разом {{ sums.totalHours }} год.
+        {{ stats().length | count: 'викладач' : 'викладачі' : 'викладачів' }} &middot; разом {{ sums.totalHours }} год.
         @if (idleCount()) { &middot; без навантаження: {{ idleCount() }} }
         @if (defaultMaxHours() !== null) { &middot; типовий максимум {{ defaultMaxHours() }} год./рік }
       </p>

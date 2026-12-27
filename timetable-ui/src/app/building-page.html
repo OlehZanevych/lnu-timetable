@@ -67,7 +67,7 @@
       <div class="page-header">
         <div>
           <h2>Аудиторії</h2>
-          @if (b?.rooms) { <p class="muted">{{ b!.rooms.length }} запис(ів)</p> }
+          @if (b?.rooms) { <p class="muted">{{ b!.rooms.length | count: 'запис' : 'записи' : 'записів' }}</p> }
         </div>
         @if (canCreateRoom()) {
           <button type="button" (click)="openCreateRoom()">+ Додати аудиторію</button>

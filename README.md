@@ -52,7 +52,10 @@ The work it supports runs in one direction, and each stage is the input to the n
    have already placed in the same rooms and with the same people — in the browser, on a budget of
    up to two minutes, or in the
    [**desktop generator**](./timetable-generator/README.md) for as long as a machine can be left
-   running, and there for every faculty at once.
+   running, and there for every faculty at once. The
+   [board](./timetable-ui/README.md#building-the-schedule-facultytimetablelist-faculty-формування-розкладу-tab)
+   it is edited on says what is wrong with every class, judges every hour a class could move to, and
+   can improve just the classes ticked on it.
 
 Two of those stages are entered from more than one direction, because the shape of the data and the
 shape of the work do not always agree.
@@ -408,8 +411,10 @@ lnu-timetable/
 │   ├── src/styles.css    every style in the app is global and lives here
 │   ├── public/fonts/     Liberation Serif subsets, fetched on demand by the PDF export
 │   └── scripts/
-│       ├── check-graphql-variables.mjs  npm run lint:graphql — the one check that needs
-│       │                                neither a service nor a browser
+│       ├── check-graphql-variables.mjs  npm run lint:graphql — every GraphQL argument is
+│       │                                a variable
+│       ├── check-timetable-board.mjs    npm run check:board — the timetable page's own
+│       │                                checks agree with the solver's
 │       ├── workload-bench/  the benchmark for the workload generator: two Node scripts,
 │       │                    48 generated department instances, and the measured
 │       │                    before-and-after — see its own README

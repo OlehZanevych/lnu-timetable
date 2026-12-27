@@ -4,6 +4,7 @@ import { GraphqlService } from './graphql.service';
 import { GlobalPropertiesService } from './global-properties.service';
 import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
+import { mutationError } from './wording';
 
 /** One line of the table: a semester the plan uses, and the length entered for it (or not). */
 interface SemesterRow {
@@ -216,7 +217,7 @@ export class DegreeProgramSemesterList implements OnInit, OnChanges {
         const res = d.degreePrograms.updateDegreeProgram;
         this.saving.set(false);
         if (res.isSuccess) { this.saved.set(true); this.load(); }
-        else this.saveError.set(res.errorStatus || 'Помилка збереження');
+        else this.saveError.set(mutationError(res.errorStatus, 'Помилка збереження'));
       },
       error: (e) => { this.saving.set(false); this.saveError.set(e.message); }
     });

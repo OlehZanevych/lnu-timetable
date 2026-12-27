@@ -15,6 +15,9 @@ import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { AccessNeed, anywhereNeed } from './access-need';
 import { AccessGate } from './access-gate';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
+import { CountPipe } from './count-pipe';
 
 type SpecSection = 'info' | 'semesters' | 'curriculaEditor' | 'curricula'
                  | 'workingCurriculaEditor' | 'workingCurricula' | 'academicGroups';
@@ -67,12 +70,14 @@ const SECTIONS: { key: SpecSection; label: string; writes?: string }[] = [
  */
 const SECTION_KEYS: SpecSection[] = SECTIONS.map((s) => s.key);
 
+const FIELDS: FormFields = { required: { code: 'Код', name: 'Назва', degree: 'Ступінь' } };
+
 @Component({
   selector: 'app-degree-program-page',
   templateUrl: './degree-program-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [RouterLink, FormsModule, CurriculumEditor, CurriculumItemList, WorkingCurriculumList,
-            WorkingCurriculumView, AcademicGroupList, DegreeProgramSemesterList, SearchSelect, AccessGate]
+            WorkingCurriculumView, AcademicGroupList, DegreeProgramSemesterList, SearchSelect, AccessGate, CountPipe]
 })
 export class DegreeProgramDetailPage implements OnInit {
   private route = inject(ActivatedRoute);
@@ -167,10 +172,9 @@ export class DegreeProgramDetailPage implements OnInit {
   saveEdit() {
     const s = this.degreeProgram();
     if (!s) return;
-    const input: Record<string, any> = { facultyId: s.faculty.id };
-    for (const f of ['code', 'name', 'degree']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
+    input['facultyId'] = s.faculty.id;
     // Required by the input payload, because the column is NOT NULL: a programme has a length, and
     // there is no value the system could pick for it. Refused here rather than sent as a null the
     // service would reject with a status naming a foreign key.
@@ -185,7 +189,7 @@ export class DegreeProgramDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.degreePrograms.updateDegreeProgram;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

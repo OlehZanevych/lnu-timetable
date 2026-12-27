@@ -1,5 +1,6 @@
 import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { ComplianceCheck, CurriculumPlan, fmtNumber, fmtShare } from './curriculum-plan';
+import { CountPipe } from './count-pipe';
 
 /**
  * The headline figures of a degreeProgram's освітня програма, and every statutory rule the plan
@@ -16,6 +17,7 @@ import { ComplianceCheck, CurriculumPlan, fmtNumber, fmtShare } from './curricul
  */
 @Component({
   selector: 'app-curriculum-summary',
+  imports: [CountPipe],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './curriculum-summary.html'
 })

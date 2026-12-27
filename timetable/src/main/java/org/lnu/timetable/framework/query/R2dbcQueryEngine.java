@@ -267,6 +267,11 @@ public class R2dbcQueryEngine {
         if (value instanceof NullValue nv) {
             return spec.bindNull(name, nv.type());
         }
+        // An enum column cleared: the placeholder keeps its CAST (see EnumValue), because a null
+        // bound as text is refused by Postgres for exactly the reason a text value would be.
+        if (value instanceof EnumValue ev && ev.value() == null) {
+            return spec.bindNull(name, String.class);
+        }
         return spec.bind(name, unwrap(value));
     }
 

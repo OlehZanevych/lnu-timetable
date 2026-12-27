@@ -343,10 +343,8 @@ public class AuthDataFetchers {
      * the text of the message — R2DBC surfaces all of them as one
      * {@link DataIntegrityViolationException}, and only the state code is a contract.
      * <p>
-     * This is deliberately narrower than the generic handler in {@code DynamicDataFetchers}, which
-     * maps every integrity violation to whichever declared status contains {@code "NOT_FOUND"} and
-     * therefore cannot tell a failed {@code CHECK} from a missing row (see the service README's
-     * <em>Known limitations</em>). The callers pair it with
+     * The generic handler, {@code DynamicDataFetchers#integrityStatus}, reads the same code but
+     * answers with the generic statuses; these three are particular to the link. The callers pair it with
      * {@code onErrorResume(DataIntegrityViolationException.class, …)}, so a connection failure or a
      * statement timeout still propagates as a GraphQL error instead of being reported to an
      * administrator as "that lecturer does not exist".

@@ -37,10 +37,12 @@ backend must be running. Then open **http://localhost:4200**.
 ```bash
 npm run build          # production build into dist/
 npm run lint:graphql   # every GraphQL argument is a variable — see below
+npm run check:board    # the timetable page and the solver agree on what is wrong
 ```
 
-`lint:graphql` is the one check this project can run without a service, a browser or a test runner.
-It reads the TypeScript AST of every file in `src/app`, finds the string and template literals that
+The last two need no service, browser or test runner. `check:board` is described under [Building the
+schedule](#building-the-schedule-facultytimetablelist-faculty-формування-розкладу-tab). `lint:graphql`
+reads the TypeScript AST of every file in `src/app`, finds the string and template literals that
 are GraphQL documents, and fails on a value written into one — an interpolated id, a hard-coded
 `limit`, or a `GqlVars` header read before the arguments it is supposed to describe. See [Every
 value travels as a variable](#every-value-travels-as-a-variable-graphqlservicets) for the rule it
@@ -124,10 +126,11 @@ just depends on whether it needed a bespoke layout.
 > editable rows should make each editable value its own `WritableSignal` and replace arrays
 > immutably. `CurriculumEditor` is the worked example of that pattern.
 >
-> **Every component declares `changeDetection: ChangeDetectionStrategy.Eager`.** Angular 22 made
-> `OnPush` the default and renamed the old behaviour `Eager`; the upgrade's migration wrote it out on
-> all of them, so that they behave as they did under 21. A new component without that line is
-> `OnPush`, which suits one whose state is all signals. For the same reason `app.config.ts` asks for
+> **Every component older than Angular 22 declares `changeDetection: ChangeDetectionStrategy.Eager`.**
+> 22 made `OnPush` the default and renamed the old behaviour `Eager`; the upgrade's migration wrote it
+> out on all of them, so that they behave as they did under 21. The four written since — `FilterPicker`,
+> `SlotPicker`, `TimetableWeek` and the confirmation dialog — are `OnPush`, which suits a component whose
+> state is all signals and is what a new one gets without that line. For the same reason `app.config.ts` asks for
 > `withXhr()`: 22 would otherwise send requests through `fetch`.
 >
 > The same rule bites in `computed()`, and more quietly: a computed only re-runs when a **signal**
@@ -145,6 +148,12 @@ src/app/
 │                             #   now also gated by accessById/canEdit/canDelete (see Authentication)
 ├── entity-page.html          # shared table + modal-form template for the generic pages
 ├── entity-pages.ts           # thin components extending BaseEntity, one per entity, → /:single
+├── form-input.ts             # formInput(): a drill-down form → its mutation input, or what is missing
+├── unsaved-work.ts           # warnBeforeLosing() + unsavedGuard: asks before a draft is lost
+├── confirm-dialog.ts         # ConfirmService.ask() and the one dialog it opens, mounted in app.html
+├── wording.ts                # Ukrainian plurals, and what an errorStatus says on screen — pure
+├── count-pipe.ts             # {{ n | count: 'запис' : 'записи' : 'записів' }}
+├── dropdown.ts               # what the two dropdowns below share: search, arrow keys, closing
 ├── search-select.ts          # SearchSelect: select2-like searchable single-value dropdown
 ├── multi-select.ts           # MultiSelect: checkbox-list dropdown for many-to-many fields
 ├── time-select.ts            # TimeSelect: hour + minute dropdown pair bound to one "HH:mm" string
@@ -193,7 +202,8 @@ src/app/
 │                                 #   working curriculum items, lecturer workloads)
 ├── degree-program-page.ts/.html  # "/degree-program/:id/:section" — degree programme detail
 │                                 #   (curricula, groups)
-├── academic-group-page.ts/.html  # "/academic-group/:id/:section" — group detail (students)
+├── academic-group-page.ts/.html  # "/academic-group/:id/:section" — group detail (students,
+│                                 #   timetable)
 ├── department-list.ts/.html          # child-list widget: departments within a faculty
 ├── degree-program-list.ts/.html      # child-list widget: degree programmes within a faculty
 ├── degree-program-semester-list.ts/.html  # programme tab: how many teaching weeks each semester
@@ -227,7 +237,7 @@ src/app/
 │                                     #   edits/deletes it (lazy)
 ├── timetable-grid.ts                 # timetable entries → the grid every view and the PDF read
 │                                     #   — pure
-├── timetable-view.ts/.html           # the one read-only timetable, mounted five ways
+├── timetable-view.ts/.html           # the one read-only timetable, mounted six ways
 ├── timetable-report.ts               # the printable «РОЗКЛАД ЗАНЯТЬ» — pure, returns bytes
 ├── combined-working-curriculum-item-list.ts/.html  # department tab: propose/manage merges of
 │                                                    #   working curriculum items into a shared
@@ -259,6 +269,14 @@ src/app/
 ├── faculty-timetable-list.ts/.html   # faculty tab: auto-generates schedulable blocks from
 │                                     #   workload hours and assigns day/start-time/room —
 │                                     #   "Формування розкладу" (see below)
+├── filter-picker.ts                  # its group / lecturer / room filters: pick, add, or step ‹ ›
+├── slot-picker.ts/.html              # its start-time window: every hour of the week, judged
+├── timetable-week.ts/.html           # its week of one group, lecturer or room — drag to move
+├── when-visible.ts                   # directive: tells a long list its end is in view; portions()
+├── timetable-board.ts                # what is wrong with a class, and where it could go — pure
+├── timetable-rules.ts                # what a constraint row means, for the board and the solver — pure
+├── timetable-surroundings.ts         # reads the constraints, buildings and other faculties' classes
+│                                     #   both of them need
 ├── timetable-solver.ts               # the UCTP solver: problem in, assignments out — pure, no
 │                                     #   Angular/GraphQL/I-O
 ├── timetable-gc-alns.ts              # the search it runs — knows nothing about the LNU model
@@ -272,9 +290,10 @@ src/app/
                               #   навчальний план, and their own розклад (lazy route)
 ```
 
-Outside `src/app`, `scripts/` holds the three things that run without the application: the
-`workload-bench/` and `timetable-bench/` harnesses, each described below, and
-`check-graphql-variables.mjs` behind `npm run lint:graphql`.
+Outside `src/app`, `scripts/` holds the four things that run without the application: the
+`workload-bench/` and `timetable-bench/` harnesses, each described below,
+`check-graphql-variables.mjs` behind `npm run lint:graphql`, and `check-timetable-board.mjs` behind
+`npm run check:board`.
 
 The `/timetable` page that used to sit at the end of this list is **gone**. It was a read-only
 weekly grid over `timetableEntryConnection(limit: 1000)` with no faculty scope and no
@@ -358,7 +377,7 @@ assemble one cannot see what the other parts declared.
 
 ### The pure modules
 
-Fourteen files carry the logic that is not UI. All of them are free of Angular, GraphQL and I/O: they
+Seventeen files carry the logic that is not UI. All of them are free of Angular, GraphQL and I/O: they
 take plain objects and return plain objects, so each can be unit-tested (or run under Node) on its
 own, and the components' only job is to map data in and apply results out. This is the single most
 load-bearing convention in the app — every algorithm here is hand-written, and none of them is
@@ -368,6 +387,8 @@ allowed to reach for a service.
 |---|---|---|
 | `workload-generator.ts` | which lecturer delivers which working curriculum item | [WORKLOAD-GENERATION.md](./WORKLOAD-GENERATION.md) |
 | `timetable-solver.ts` | day / start time / room / week parity for every class session | [TIMETABLE-GENERATION.md](./TIMETABLE-GENERATION.md) |
+| `timetable-board.ts` | what each class breaks, and what each possible start time would | *Building the schedule*, below |
+| `timetable-rules.ts` | what a scheduling constraint row means | [TIMETABLE-GENERATION.md](./TIMETABLE-GENERATION.md) §4.4 |
 | `workload-stats.ts` | per-lecturer hour totals and deviation from the constraints | *Workload statistics*, below |
 | `plan-limits.ts` | the limits a plan is measured against, read from `global_properties` | *Curriculum limits are settings*, below |
 | `curriculum-plan.ts` | what a programme's curriculum adds up to, and its compliance with those limits | [CURRICULUM-PDF.md](./CURRICULUM-PDF.md) |
@@ -378,6 +399,7 @@ allowed to reach for a service.
 | `timetable-report.ts` | the printable «Розклад занять» sheet | [TIMETABLE-PDF.md](./TIMETABLE-PDF.md) |
 | `workload-report.ts` | the printable «Розрахунок навчального навантаження» sheet | [WORKLOAD-PDF.md](./WORKLOAD-PDF.md) |
 | `pdf-writer.ts` | a PDF, from scratch, including the TrueType subsetting | *Printable workload calculation*, below |
+| `wording.ts` | counts in correct Ukrainian, and the sentence an `errorStatus` becomes | *Editing and deleting from a drill-down page*, below |
 | `sort.ts` | `compareUk` — the one Ukrainian-alphabet comparator | *Ukrainian sorting*, below |
 | `course-label.ts` | `courseLabel` — a discipline's name with its `courses.semester` and `course_tags` in parentheses | *Naming a discipline*, below |
 
@@ -514,13 +536,18 @@ A `'number'` field may declare **`min` / `max`**, and `BaseEntity#validate` refu
 them before the mutation is sent (`Course.semester` carries `min: 1`, mirroring
 `courses_semester_check`). The check is in the component rather than on the input because the
 attribute alone would do nothing — Angular puts `novalidate` on every form it manages, so the
-browser never enforces it — and because of what the server makes of a value that gets through: a
-`CHECK` violation and a missing foreign key both arrive as the same exception, and the generic
-handler reports either as the entity's `…_NOT_FOUND` status, so «Семестр: 0» would come back as «a
-referenced entity does not exist». See the service README's
-[Known limitations](../timetable/README.md#known-limitations); refusing the value here is what keeps
-that limitation confined to callers who bypass the UI. The attributes are rendered too, so the
-number spinner also stops at the bound.
+browser never enforces it — and because the server's own answer is less helpful: `INVALID_VALUE`
+says that *some* value was refused, while the form can name the field and its bounds. The attributes
+are rendered too, so the number spinner also stops at the bound. The same method refuses an empty
+required field by its label, and two fields the entity declares `exclusive`.
+
+An entity also declares `one`, its name in the singular («Кафедра»), for the titles of its forms and
+dialogs, and may declare a `deleteWarning`: what else goes when a row of it does.
+
+**The table.** All rows are fetched at once (`ROW_LIMIT`, 20 000) and drawn a hundred at a time as the
+end of the list comes into view, so the search and the sortable headers work on every row and not on the
+part that has been drawn. A table of more than ten rows brings its own search box unless its host passes
+`search`.
 
 A `'boolean'` field type renders a checkbox (`ClassStartTimeSet.isDefault` is the only one so far)
 and needs three small departures from how every other type is handled, all in `base-entity.ts`:
@@ -592,12 +619,12 @@ those columns, which is what keeps a created row valid against constraints the f
 
 **`search` is the fifth, and it is the only one that does not reach the backend.** It narrows the
 rows already loaded, case-folded with the Ukrainian locale. That is not a shortcut: the connection is
-fetched once with `limit: 1000` and no paging, so within a scope every candidate row is already in
+fetched once with `limit: 20000` and no paging, so within a scope every candidate row is already in
 the browser and a round trip per keystroke would be slower than the filter it replaces — and a
 `.filter` argument is an equality on a column, which is not what "find the discipline whose name
 contains this" means. What it matches is exactly what the table shows: every visible cell, rendered
 through the same `display()` the rows use, so a search finds the ref labels and tag text a reader can
-see and cannot match a column hidden by `presets`. The header reads «N запис(ів) · з M» while a
+see and cannot match a column hidden by `presets`. The header says how many rows matched and out of how many while a
 search is active, and the empty row distinguishes "nothing matched «X»" from "no data yet" — a typo
 otherwise looks like an empty database. The faculty page's «Дисципліни» tab uses it beside the
 server-side кафедра filter.
@@ -612,7 +639,7 @@ without a dedicated drill-down page (`Room`, `RoomGroup`, `AbstractRoom`, `Class
 `ClassStartTime`, `AcademicDegree`, `TimetableEntry`). Two of them lean on the metadata in ways worth noting:
 `RoomGroup` uses `multiref` for its rooms and offers both a faculty and a department picker even
 though the two are mutually exclusive — the database rejects a row that sets both
-(`room_groups_scope_check`), so a form that does fails on save rather than being prevented here;
+(`room_groups_scope_check`), so `exclusive` on the entity refuses such a form before it is sent;
 `ClassStartTime` carries a `filterParam: 'classStartTimeSetId'` — eleven of the sixteen entities carry
 a `filterParam`, but this is the one where it is not merely convenient: `ordinal` only numbers
 periods *within* a set, so an unfiltered list interleaves every set's and two rows both read "2.". `CombinedGroupPage`
@@ -665,8 +692,8 @@ default tab is `info`, which the bare path redirects to.
   and read as a document with its own printable sheet (`WorkingCurriculumView`, "Робочі навчальні
   плани"). All four see below. The editors are shaped for *entering* data and the readers for
   *checking* it, which is why neither shape serves both.
-- **`AcademicGroupDetailPage`** (`/academic-group/:id`): info, students. (No workload tab here —
-  workloads are managed per-department, not per-group.)
+- **`AcademicGroupDetailPage`** (`/academic-group/:id`): info, students, and the group's own timetable
+  with its PDF. (No workload tab here — workloads are managed per-department, not per-group.)
 - **`CourseDetailPage`** (`/course/:id`), **`LecturerDetailPage`** (`/lecturer/:id`) and
   **`RoomDetailPage`** (`/room/:id`): the three entities that were only ever rows in a table now have
   pages of their own — all three see below. They are **lazy routes** (`loadComponent`), because each
@@ -736,7 +763,8 @@ two readings coincide exactly: all 664 electives have a parent, and nothing else
 - **Concurrent edits** — saving one course reloads only that block, preserving unsaved edits
   elsewhere on the page.
 - A course-name filter and a "лише заплановані" toggle keep the page usable: a degree programme can
-  have 200+ courses.
+  have 200+ courses. Blocks are drawn fifteen at a time as the page is scrolled (`portions`), and
+  leaving with an unsaved block asks first.
 
 Editable state is a signal per field (see the zoneless note above), which is also what makes
 sibling blocks re-render when a neighbour changes — a block reading `sibling.semester()` while
@@ -786,17 +814,12 @@ today is correct and has no effect on a timetable yet.
 `durationSemesters` is `NOT NULL` in the database and `Int!` on `DegreeProgramInputPayload`, so all
 three forms that write a programme collect it: the generic table, `DegreeProgramList` on the faculty
 page, and this page's own «Редагувати». The two hand-written ones refuse an empty or non-positive box
-with a sentence before sending anything, because both ways of getting it wrong are answered badly
-further down. A zero or a negative reaches `degree_programs_duration_semesters_check` and comes back
-as `RELATED_NOT_FOUND` — the generic status every failed constraint arrives as here, which names the
-wrong problem entirely (see [Generic CRUD
-tables](#generic-crud-tables-entitiests--baseentity) for why a `CHECK` reads as a missing reference).
-An empty box is worse: `buildInput` omits an empty value, and a payload with no `durationSemesters`
-in it is refused by GraphQL validation before the resolver, in English and about a variable rather
-than about a field somebody left blank. The generic table catches the first of those through the
-`min: 1` on the field's metadata and not the second — `BaseEntity#validate` passes over a field that
-is empty, and nothing else in that form treats `required` as more than a star beside the label —
-which is the metadata-driven form's own long-standing shape rather than anything about this field.
+with a sentence before sending anything, because the service answers both mistakes less helpfully. A
+zero or a negative reaches `degree_programs_duration_semesters_check` and comes back as
+`INVALID_VALUE`, which does not name the field. A payload with no `durationSemesters` in it is refused
+by GraphQL validation before the resolver, in English and about a variable rather than about a field
+somebody left blank. The generic table catches both in `BaseEntity#validate`: the first through the
+`min: 1` on the field's metadata, the second because the field is `required`.
 
 #### Curriculum items and working curriculum items (`DegreeProgramDetailPage`)
 
@@ -1061,9 +1084,10 @@ user can't use](#hiding-ui-the-user-cant-use); the mutation is re-checked server
 Three things about the payload are worth stating, because two of them are silent-data-loss traps
 rather than preferences:
 
-- **A cleared optional field is sent as an explicit `null`**, following `BaseEntity#buildInput`
-  rather than the older `FacultyPage`/`BuildingPage` habit of omitting empty values — a field the
-  update omits is left as it was, so on those two pages emptying a box still does nothing.
+- **A cleared optional field is sent as an explicit `null`**, because a field the update omits is
+  left as it was and emptying a box would then do nothing. `formInput` (`form-input.ts`) does this for
+  the faculty, building, department, degree programme and academic group forms, and refuses an empty
+  required field by its label.
 - **`degreeProgramIds` and `tags` are always sent in full.** Omitting a many-to-many field leaves
   the join table untouched and omitting a nested list leaves its rows untouched, so "I removed the
   last one" has to travel as an empty array.
@@ -1072,6 +1096,23 @@ rather than preferences:
   `timetableConstraints` — a *present* list reconciles, which would delete every rule not repeated
   in it. Leaving them out is what keeps «Обмеження навантаження» and «Обмеження розкладу» the sole
   writers of those rows.
+
+**Every delete asks first**, on these pages and in every table and child list. The faculty, course,
+lecturer and room pages draw a dialog of their own, which lists what would go; everywhere else it is the
+shared one: `ConfirmService.ask()` resolves to whether the reader agreed. It names the row, says what else
+goes with it, and puts the focus on «Скасувати», so that Enter pressed by habit keeps the row. Two things
+are taken away without a question, because neither is final: a class on «Формування розкладу», which can
+be undone, and a travel time, whose cell is simply filled in again. A refusal by the
+server is then said in words: `mutationError` (`wording.ts`) turns `IN_USE`, `INVALID_VALUE` and the
+other statuses into a Ukrainian sentence.
+
+**So does leaving with unsaved work**, on the three screens where a lot of it can pile up:
+«Редагування планів», «Призначення аудиторій» and «Формування розкладу». Each calls `warnBeforeLosing`
+(`unsaved-work.ts`), which covers closing or reloading the browser tab, and `unsavedGuard` on the faculty
+and degree-programme routes covers every move inside the application. That includes a change of tab,
+which is a change of path parameter and destroys the editor that was open, and leaves out the timetable's
+filters, which live in the query string. A new screen with drafts needs the call and the guard on its
+route. The constraint tabs keep drafts and do not ask yet.
 
 After a delete each page navigates back to where its subject was reached from — a course to its
 кафедра then its факультет, a lecturer to their кафедра, a room to its корпус then its факультет —
@@ -1138,8 +1179,8 @@ named:
 | department → «Зведене навантаження» (`DepartmentWorkloadSummary`) | lecturer |
 | department → «Оцінка навантаження» (`LecturerWorkloadDetail`) | lecturer, and the discipline on every line |
 | faculty → «Призначення аудиторій» (`RoomAssignmentList`) | discipline |
-| faculty → «Формування розкладу» (`FacultyTimetableList`) | discipline, every lecturer |
-| the timetable grid (`TimetableView`, all five mounts) | discipline and аудиторія in every cell; the lecturer in the cell, or in the column header where the column *is* the lecturer |
+| faculty → «Формування розкладу» (`FacultyTimetableList`) | discipline; every lecturer, through the ↗ beside the name (the name itself filters the board) |
+| the timetable grid (`TimetableView`, all six mounts) | discipline and аудиторія in every cell; the lecturer in the cell, or in the column header where the column *is* the lecturer |
 | department → «Об'єднані позиції РНП» (`CombinedWorkingCurriculumItemList`) | the proposal's discipline, and each member's |
 | `/lecturer/:id` → «Дисципліни та заняття» | discipline on every line |
 | `/me` → «Моє навантаження» and «Мій навчальний план» | discipline on every line |
@@ -1156,9 +1197,10 @@ out of this pass's scope, and a single column names nothing).
 colours and underlines on hover — the rule `.faculty-list-name` and `.building-list-name` already
 used. That is not decoration: a timetable cell names three linkable things and a plan table one per
 row, so ordinary link colouring would turn a 6×8 grid into a wall of blue and make the *text* harder
-to read than it was before. `.ent-link-arrow` is the variant for the one place where the name is
+to read than it was before. `.ent-link-arrow` is the variant for a place where the name is
 already a control — the surname in «Зведене навантаження» stays the "assess this lecturer" button it
-has always been, and a small ↗ beside it goes to their page.
+has always been, and a small ↗ beside it goes to their page; the lecturers on «Формування розкладу» are
+built the same way.
 
 Four small additions to the pure modules carry the ids the templates needed, all of them alongside a
 name that was already there: `GridEntry.courseId`, `WorkingPlanRow.courseId`, `StatItem.courseId` and
@@ -1201,7 +1243,7 @@ saying so rather than an empty grid, and no sidebar link at all.
 **One semester control governs the page.** A student comparing their plan against their timetable has
 to be looking at the same term in both, so the half-year picker sits in the page header and the
 tables *and* the grid follow it; it starts on `current_semester_parity`. This is what
-`TimetableView.externalSemesterParity` exists for (see *The five timetables* above) — the alternative
+`TimetableView.externalSemesterParity` exists for (see *The five timetables* below) — the alternative
 was two pickers that could disagree about which half-year was on screen.
 
 **On the two table tabs that control can be cleared, and a cleared picker is the whole year.**
@@ -1253,7 +1295,7 @@ same thing without pretending to be a faculty sheet.
 
 #### The five timetables (`timetable-grid.ts`, `TimetableView`)
 
-One grid, mounted five ways. `buildTimetableGrid(entries, { columnMode, academicHourMinutes })` puts
+One grid, mounted six ways. `buildTimetableGrid(entries, { columnMode, academicHourMinutes })` puts
 the day and the class slot down the side and whatever is being compared across the top, and
 `columnMode` decides which of the five documents it is:
 
@@ -1263,13 +1305,14 @@ the day and the class slot down the side and whatever is being compared across t
 | department → «Розклад кафедри» | `lecturer` | the department's lecturers | the lecturer timetable a department works from |
 | `/lecturer/:id` → «Розклад» | `single` | that lecturer | one person's classes |
 | `/room/:id` → «Розклад» | `single` | that room | the room timetable |
+| `/academic-group/:id` → «Розклад» | `single` | that group | one group's classes, with the group's PDF |
 | `/me` → «Мій розклад» | `single` | the signed-in lecturer, or their academic group | one person's own timetable |
 
 `timetableEntryConnection` has no `facultyId` or `departmentId` filter — it filters by
 `academicGroupIds`, `lecturerIds` and `roomIds` — so the faculty and department pages resolve their
 ids first and pass them in. That is also why the grid is a *pure* module and the loading lives in
-`TimetableView`: four pages sharing one query, one grid, one semester filter and one export is four
-fewer chances for the same timetable to render four different ways.
+`TimetableView`: six pages share one query, one grid, one semester filter and one export, so the same
+timetable cannot render six different ways.
 
 An entry appears **once per column it belongs to**: a lecture given to three groups occupies three
 cells of a group-column grid. That is what makes a group's column readable top to bottom, and it is
@@ -1328,7 +1371,7 @@ than a constant, because institutions genuinely differ: ЛНУ and ЗНУ use 40
 
 #### The printable class timetable (`timetable-report.ts`)
 
-All five views carry a **«Завантажити PDF»** button, and all five produce the layout ЛНУ actually
+All six views carry a **«Завантажити PDF»** button, and all six produce the layout ЛНУ actually
 publishes — verified against the current sheets of the faculty of applied mathematics and
 informatics and the economics and philosophy faculties: day → class slot down the side, groups
 across, and a cell reading discipline → kind of class → room → position and surname.
@@ -1348,9 +1391,9 @@ their own timetable wants "when and where" in order, and one column stretched ac
 sheet gives them neither. That choice is made on the column count, not on the kind, which is why the
 fifth kind needed nothing but a title to work.
 
-**`ACADEMIC_GROUP` is that fifth kind**, added for the student half of «Мій кабінет» — the same rows
-as the approved faculty sheet, cut to one group, with the викладач in the far column instead of the
-groups (a sheet about one group need not be told which group it is). Its note says outright that the
+**`ACADEMIC_GROUP` is that fifth kind**, added for the student half of «Мій кабінет» and printed from
+the group's own page as well — the same rows as the approved faculty sheet, cut to one group, with the
+викладач in the far column instead of the groups (a sheet about one group need not be told which group it is). Its note says outright that the
 faculty timetable is the one that governs and this is a selection from it: a student printing their
 own week should know which sheet wins if the two disagree. It is a довідковий document like the
 other three, by the same predicate.
@@ -1494,6 +1537,9 @@ when the item's `teachingFormat` is `SEPARATELY` — "together" has nothing to c
 **duration** (`SearchSelect` over 1–4 academic hours) that defaults from the
 `default_class_duration_hours` global property when creating a new workload, or from the
 workload's own stored value when editing one.
+
+A search over discipline, lecturer, group and programme and a «лише без викладача» toggle narrow the
+whole tab, combined items included; it is drawn twelve disciplines at a time.
 
 One further field says *on which bells* the class runs, and appears whatever the teaching format —
 it applies to individual consultations just as much:
@@ -1810,6 +1856,13 @@ this faculty's rows plus the unscoped ones, because the server's `facultyId` fil
 the column and would drop exactly the shared rows most often wanted — which for an abstract room is
 the usual case, not the exception.
 
+**Many at once.** A faculty has several hundred of these cards, so they are drawn thirty at a time, a
+search and the buttons «Усі / Без місця / З місцем» narrow them, and ticked cards take one place
+together. That fills in their drafts and sends nothing: a bar that stays at the foot of the window counts the unsaved
+cards and saves or reverts them all — four at a time, then one reload — and leaving the page with any
+left asks first. A card that failed keeps its draft, and
+the page says which and why.
+
 One draft is not saveable: «Абстрактна аудиторія» with nothing chosen. It would write the same
 emptiness as «В аудиторії» with nothing chosen, so the mode a reader saw afterwards would not be the
 one they left the card in; saying "no restriction" is what «В аудиторії» is for.
@@ -1844,12 +1897,57 @@ corresponding `TimetableEntry`.
   academic_hour_duration_minutes` — once a class start time is chosen, since `ClassStartTime`
   only stores possible start times, not a fixed end time.
 - Blocks are keyed by position (`workloadId::wk|bi::index`) so an in-progress, not-yet-saved
-  selection survives the reload that follows scheduling a different block, and sorted with every
-  unscheduled block first, then by day → start-time ordinal → parity → course name.
+  selection survives scheduling a different block, and sorted with every unscheduled block first, then by
+  day → start-time ordinal → parity → course name. Thirty are rendered at a time and the end of the list
+  asks for more: all 900 at once was a page 237,000 pixels tall.
+
+**Choosing what to work on.** Three `FilterPicker`s — group, lecturer, room — sit in a bar that stays at
+the top of the window, beside a discipline search and a row of status counters. Clicking a name shows that
+one alone; its checkbox adds to the choice instead; the ‹ › arrows step to the previous or next name, among
+those the other filters leave something of. Every name carries its number of classes and how many have a
+problem. A name with nothing under the *other* filters is listed below a line rather than hidden, and
+choosing it drops them. On a card, each group, lecturer and room is itself a button that shows that one and
+nothing else. The filters live in the address (`?groups=192&show=hard`), so a view can be sent to somebody
+and Back returns to the previous group; the search box replaces the entry instead of adding one.
+
+**What is wrong with a class** is listed at the foot of its card, from `timetable-board.ts`:
+
+| | Hard — red | Soft — yellow |
+|---|---|---|
+| What | a lecturer, group or room in two places at once; a walk longer than the break; a shared place over its capacity; a broken constraint row; a room or bell the workload does not allow | a gap that begins or ends at this class; a group's day split between online and in-room; no room chosen |
+
+These are the solver's own hard and soft terms, and the constraint rows are read by the same functions
+(`timetable-rules.ts`), so the page and the generator cannot disagree about what is allowed.
+`npm run check:board` holds them to it: over random timetables it compares the board's counts with the
+solver's, and checks that no slot shown green makes any figure worse. A gap is charged to the two classes
+either side of it and to nobody else. While a card holds an unsaved choice, the list is about *that*.
+
+**«Підібрати час…»** opens `SlotPicker`: a block per day, every bell of the class's own set in each, green,
+yellow or red with the reasons written in. It counts what the class would leave behind as well as what it
+would meet — moving a class out of the middle of a day opens a gap there. By default the class keeps its
+room, and an hour at which that is taken is red with the free rooms a click away; «будь-яка вільна» judges
+each hour in its best free room instead. Three best places are offered above, nearest to the present one
+among equals.
+
+**The week.** With exactly one group, lecturer or room chosen, `TimetableWeek` draws their week — other
+faculties' classes in grey, gaps hatched. A class can be dragged to another hour, the grid taking the same
+three colours the moment it is lifted; a drop on red opens the window rather than being refused.
+
+**Several at once.** Ticked cards (Shift for a range) can be improved automatically, swapped when there are
+two of different workloads at different hours, or taken off the timetable; «+ ті, з ким накладки» ticks
+the classes they collide with as well, since a clash can be settled from either side. «Покращити час
+автоматично» is the generator below with everything else standing still. Its result is then trimmed: the search does not care where a class used to be, so each move
+is taken back in turn and stays back unless the timetable is worse for it, and a result no better than what
+is there is not proposed.
+
+**Every write can be undone** — the button in the header, the note after a save, or Ctrl+Z — including a
+whole generated timetable. The list lives as long as the page. A single save patches the loaded data instead
+of reading the faculty back.
 
 #### Automatic timetable generation (`timetable-solver.ts`, `timetable-solver.worker.ts`)
 
-The same tab opens with a generation panel offering the same two modes the workload generator does —
+The same tab has a generation panel, folded until it is needed, offering the same two modes the workload
+generator does —
 **лише невизначені заняття** (place only the blocks with no `TimetableEntry` yet) and
 **перевизначити весь розклад** — plus a search budget (10 s … 2 min). Pressing «Згенерувати розклад»
 opens a modal that reports the search live: the phase, the objective function `f(σ)` decomposed per
@@ -1960,7 +2058,9 @@ backend README, and then refresh `GlobalPropertiesService` so the plan screens f
 
 ### Reusable form controls
 
-All are standalone `ControlValueAccessor` components usable with `[(ngModel)]`:
+All are standalone `ControlValueAccessor` components usable with `[(ngModel)]`. The first two share
+`DropdownList` (`dropdown.ts`): every word typed must occur in the label, in any order; the arrows, Enter
+and Escape work without a mouse; and at most 200 options are drawn, with a line saying how many more match.
 
 - **`SearchSelect`** — select2-like single-value searchable dropdown (used for every to-one FK).
 - **`MultiSelect`** — checkbox-list dropdown with tag display, for many-to-many fields (both
@@ -2106,7 +2206,7 @@ signed-in user's name, an «АДМІН» badge where it applies, and the passwor
 
 «Мій кабінет» is hidden rather than shown-and-empty for an account that is neither: a deanery
 administrator has no навантаження and no навчальний план of their own, and reaches every timetable
-from the faculty, department, lecturer and room pages already. Typing `/me` still works and explains
+from the faculty, department, lecturer, room and academic group pages already. Typing `/me` still works and explains
 itself.
 
 The three detail pages added last — `/course/:id`, `/lecturer/:id`, `/room/:id` — have no sidebar
@@ -2131,7 +2231,7 @@ of an account. `FacultyPage` and `DepartmentDetailPage` moved the most: `Faculty
 every tab it can show — the department, degree programme and group lists, the room and course pages,
 the constraint editors and the timetable view — and it is not on the path to the one screen most
 people open the application for. Together the sixteen take the initial chunk from just over the
-1.00 MB error budget to **740 kB**.
+1.00 MB error budget to **815 kB**.
 
 The budget is worth stating plainly, because it is the thing that keeps forcing these decisions: the
 production build *fails* above 1.00 MB and warns above 500 kB. Anything added to a route that is
@@ -2664,7 +2764,7 @@ spec asked an administrator to be able to do, in one screen:
 
 - **Create users** with a temporary password (shown once on screen after creation, since the
   backend never returns a password) — the new account must change it on first login.
-- **Activate/deactivate** existing accounts.
+- **Activate/deactivate** existing accounts; deactivating asks first.
 - **Create groups.** Membership is no longer here: every group's name links to its own page, where
   the members are a list with a search over accounts rather than two boxes for a user id and a group
   id — see [«Групи користувачів»](#групи-користувачів-usergroupspage--usergrouppage) below.
@@ -2678,7 +2778,8 @@ spec asked an administrator to be able to do, in one screen:
   worth stating: an account able to point itself at a lecturer could read that lecturer's workload.
 - **Access to any resource** — pick a resource type (every entity in `entities.ts` plus `GLOBAL` and
   the curriculum/scheduling entities that only have bespoke drill-down UI, e.g.
-  `WORKING_CURRICULUM_ITEM`) and, unless the type is `GLOBAL`, an id; the same
+  `WORKING_CURRICULUM_ITEM`), named in Ukrainian, and, unless the type is `GLOBAL`, one row of it by
+  name; only the types whose rows have no name still ask for an id. The same
   `ResourceAccessPanel` described above then opens on it. `GLOBAL` is the one scope with no page of
   its own, which is why this console keeps a way to name a resource by hand at all.
 
@@ -2787,17 +2888,13 @@ nothing was sent to.
   already scheduled can shift how many weekly/biweekly blocks that workload generates, so
   previously-scheduled entries may line up with a different position than before — review the
   affected workload's blocks after either change.
-- **Manual scheduling still checks nothing.** The generator applies every timetable constraint as a
-  hard filter, but the per-block form beside it does not: assigning a day/time/room by hand will
-  happily put a class inside a lecturer's `UNAVAILABLE` window, past a group's `NOT_AFTER`, in a
-  room the workload doesn't allow, or in a building the group cannot reach from its previous class
-  in the gap between them — which the generator now treats as a hard rule. The one rule the form does apply is the start-time set, by
-  offering each block only its own set's times. The machinery exists but is not reachable:
-  `timetable-solver.ts` exports only `parseMinutes` and `solveTimetable`, keeping `resolveRules`,
-  `timeAllowed` and the room / `MAX_CLASSES_PER_DAY` checks module-private, so applying the same
-  rules to the manual form means exporting them first rather than merely calling them. Until that
-  happens a hand-placed class can silently break a rule the generator would never break. See the
-  backend README's *Scheduling constraints*.
+- **«Формування розкладу» warns; it does not forbid.** Every hand-placed class is judged by the rules
+  the generator obeys and its problems are listed under it, but a red slot can still be saved — a deanery
+  sometimes has to, and says so by pressing «Зберегти попри порушення». Two more limits of that check are
+  worth knowing: it sees other people's edits only as of the moment the page was opened (or a run was
+  started), and it calls a clash any two classes of one academic group at one hour, although a group split
+  into subgroups or between electives can sit through both — the model has no subgroup, and the generator
+  makes the same assumption. The course page's «Розклад занять» keeps its own, older clash check.
 - **A generated schedule is a heuristic result, not an optimum.** UCTP is NP-hard; on a saturated
   faculty the run finishes with conflicts rather than without, and reports them. A longer budget may
   also produce a wholly different arrangement of equal quality, because nothing rewards similarity
@@ -2866,9 +2963,10 @@ nothing was sent to.
   the department page's own list. The tab is a scoped view, not the full picture — which is the
   right default, since a faculty-level group is the common case, but it means "this faculty has no
   room groups" should be read as "no faculty-scoped ones".
-- Lists are fetched with `limit: 1000` (no pagination UI); connections are offset-based only.
-  `CurriculumEditor` renders a block per course of the degree programme, which can be 240 of them on
-  the largest — hence its name filter and "лише заплановані" toggle rather than pagination.
+- Lists are fetched whole and nothing pages: up to 20 000 rows for the generic tables, and mostly between
+  100 and 1000 for the hand-written screens, by what each one lists. **A list that outgrows its limit loses its tail without a word**, which is what
+  the generic tables did to lecturers and courses while theirs was 1000; the hand-written limits are
+  above the present data, not proof against growth. What the long pages do limit is how much they *draw*.
 - **`students` is empty in the checked-in `data.sql`** apart from one seeded group, so anything
   keyed on students looks broken when it isn't: the `INDIVIDUALLY` workload UI shows an empty
   student dropdown, and the academic-group "Студенти" tab shows an empty table, for every group

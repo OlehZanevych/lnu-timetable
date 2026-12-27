@@ -1351,6 +1351,24 @@ inserted with the FK pointed at the new parent; on update, an item with a matchi
 updates that row, an item with no matching `id` inserts one, and any existing row not
 referenced by the incoming list is deleted.
 
+#### What a refused write answers
+
+The database refuses a write for four different reasons, and Spring reports three of them as one
+`DataIntegrityViolationException`. `DynamicDataFetchers#integrityStatus` tells them apart by the
+Postgres `SQLSTATE`:
+
+| `SQLSTATE` | On create / update | On delete |
+|---|---|---|
+| `23505` unique | the declared `DUPLICAT…` status | — |
+| `23503` / `23001` foreign key | the declared `…NOT_FOUND`: a referenced row does not exist | **`IN_USE`**: other rows still refer to this one |
+| `23514` check, `23502` not null, class `22` | **`INVALID_VALUE`** | — |
+| anything else | `INTERNAL_SERVER_ERROR` | `INTERNAL_SERVER_ERROR` |
+
+`INVALID_VALUE` and `IN_USE` are not written in any config: `MutationDefinition#getErrorStatuses` adds
+the one that fits the kind of mutation. Each mutation has a status enum of its own, so every generated
+create and update can answer `INVALID_VALUE` and every generated delete `IN_USE`. PostgreSQL 18 raises
+`23001` for `ON DELETE RESTRICT` where earlier versions raised `23503`, which is why both are listed.
+
 **Many-to-many membership in one mutation** — `.manyToMany(fieldName, joinTable, joinColumn,
 inverseJoinColumn)` exposes a plain `[ID!]` input field (e.g. `academicGroupIds`) that
 replaces the join-table membership wholesale on save:
@@ -1507,6 +1525,9 @@ single-row `<entity>(id:)` query.
 | `classStartTimeSetConnection` | `name` | `facultyId` |
 | `classStartTimeConnection` | `ordinal` | `classStartTimeSetId` |
 | `timetableEntryConnection` | `dayOfWeek` | `workloadId`, `roomId`, `roomIds` (r), `lecturerIds` (r), `academicGroupIds` (r), `semesterParity` (r) |
+
+The key follows every order as a tie-breaker, so rows equal in the ordering column — two lecturers of one
+surname — keep their places between requests, and paging neither repeats a row nor skips one.
 
 Ten entities are missing from this table on purpose, and the omission is the design rather than a
 gap: `CourseTag`, `DegreeProgramSemester`, `LecturerWorkloadConstraint`,
@@ -1680,7 +1701,7 @@ the classification because it never states one.
 | `ResourceRef` | record — one `(resourceType, resourceId)` node of that ancestry, plus the synthetic `GLOBAL` root that university-wide grants name. Making `GLOBAL` a node of the same shape, rather than a magic string spliced into each grant query, is what removes the special case from every lookup |
 | `PermissionRepository` | everything else the auth tables need: users, groups, memberships, grants — including `grantsOfGroup`, the one read `GroupAdminPolicy` decides on |
 | `GroupAdminPolicy` | the one rule for who may administer a group — an administrator, or `MANAGE` over **every** resource that group holds a grant on. Shared by the membership mutations and the invitation links, because putting an account into a group and minting a link into it are the same act through different doors. See [Group invitation links](#group-invitation-links) |
-| `AuthDataFetchers` | the twenty-odd hand-written fetchers behind `login`, `me`, `changePassword`, `users`, `groups`, `searchUsers`, `accessLevels`, `grantsForResource`, the grant mutations, the membership mutations (gated by `GroupAdminPolicy` rather than by «is this an admin» since invitation links arrived) and `setUserLink` (with `linkErrorStatus`, the one place in the service that tells a `CHECK` from a foreign key by reading the `SQLSTATE`) |
+| `AuthDataFetchers` | the twenty-odd hand-written fetchers behind `login`, `me`, `changePassword`, `users`, `groups`, `searchUsers`, `accessLevels`, `grantsForResource`, the grant mutations, the membership mutations (gated by `GroupAdminPolicy` rather than by «is this an admin» since invitation links arrived) and `setUserLink` (with `linkErrorStatus`, which reads the `SQLSTATE` as the [generic handler](#what-a-refused-write-answers) does, but answers with statuses particular to the link) |
 | `AccountTokenPurpose` | enum — the two things an e-mailed one-time link can be (`REGISTRATION`, `PASSWORD_RESET`), mirroring the `account_token_purpose` PostgreSQL enum the way `AccessLevel` mirrors `access_level` |
 | `AccountTokenRepository` | the SQL behind those links — issuing, the per-address cooldown, invalidating what was outstanding, redeeming — plus the two person lookups (`findLecturerByEmail`, `findStudentByEmail`) that decide whether a link may be sent at all. The one place in this package that reads a *domain* table by anything other than a declared permission edge |
 | `SelfServiceDataFetchers` | the six fetchers behind registration and recovery, and the four-question rule in [Self-service registration and password recovery](#self-service-registration-and-password-recovery) |
@@ -2269,6 +2290,8 @@ timetable/
 ├── src/test/java/…/SchemaBuildTest.java   assembles the whole GraphQL schema and
 │                                          asserts on the printed SDL — the fastest
 │                                          check that a schema-config change is valid
+├── src/test/java/…/framework/runtime/IntegrityStatusTest.java   which SQLSTATE answers with
+│                                          which errorStatus
 └── scripts/
     ├── reset_db.sh        drop + re-apply schema.sql then data.sql (reads the URL from
     │                      application.properties, the credentials from
@@ -2367,26 +2390,10 @@ setup](#database-setup).
   schema/fetcher slice instead of a generic generalization; see [global_properties — outside the
   entity framework](#global_properties--outside-the-entity-framework). A second string-keyed (or
   composite-keyed) entity would need the same treatment, not a `@GraphQLEntity` annotation.
-- **A `CHECK`-constraint failure is reported as if a related row were missing.** *(Except for the
-  person link, which is the one place that does it properly — `AuthDataFetchers#linkErrorStatus`
-  reads the Postgres `SQLSTATE` and returns `ALREADY_LINKED` for `23505`, `BOTH_LINKS_SET` for
-  `23514` and `INVALID_LINK` otherwise, and its callers narrow `onErrorResume` to
-  `DataIntegrityViolationException` so a dropped connection is still an error rather than "that
-  lecturer does not exist". Generalising that to the reflective handler is the fix described below.)*
-  `DynamicDataFetchers`' generic error handler maps any `DataIntegrityViolationException` — which is
-  also what a foreign-key violation throws — to whichever declared error status *contains* the
-  substring `"NOT_FOUND"`, so it cannot distinguish the two. `lecturer_workloads.duration_hours`
-  (`CHECK … BETWEEN 1 AND 4`) surfaces as `LECTURERWORKLOAD_NOT_FOUND`; a malformed
-  `constraint_value` on any of the three timetable-constraint tables surfaces as its parent's
-  `RELATED_NOT_FOUND`; `room_groups_scope_check`, `class_start_time_sets_default_scope_check`,
-  `courses_semester_check` (a `semester` of `0` or less on a discipline) and the two length rules
-  V10 added — `degree_programs_duration_semesters_check`, and the `semester` / `duration_weeks`
-  checks a `degree_program_semesters` row passes through as part of its programme's `semesters`
-  list — behave the same way. In
-  practice each is only reachable by bypassing the UI, which validates the
-  same rules client-side and blocks the save — but a direct API caller gets a message that names
-  the wrong problem. Distinguishing them would mean inspecting the Postgres `SQLSTATE`
-  (`23514` check vs. `23503` foreign key) in that handler.
+- **`INVALID_VALUE` does not say which value.** A failed `CHECK`, a missing mandatory value and a value
+  too long or out of range all answer with it, and the constraint that refused is not named: the client
+  validates the same rules first and names the field itself, so only a direct API caller is left guessing.
+  See [What a refused write answers](#what-a-refused-write-answers).
 - **The *generated* mutations still check nothing about a `TimetableEntry`.** Its room may be outside
   the union its workload allows, its `class_start_time_id` may belong to a different set than the
   workload's, and it may sit inside an `UNAVAILABLE` window or past a `NOT_AFTER` — the database

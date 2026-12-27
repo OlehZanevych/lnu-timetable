@@ -8,6 +8,7 @@ import { SearchSelect, Option } from './search-select';
 import { ROOM_KIND_OPTIONS, toOptions } from './entities';
 import { TimetableView } from './timetable-view';
 import { sectionNav } from './section-route';
+import { mutationError } from './wording';
 
 type RoomSection = 'info' | 'timetable';
 
@@ -176,7 +177,7 @@ export class RoomDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.rooms.updateRoom;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });
@@ -202,7 +203,7 @@ export class RoomDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.rooms.deleteRoom;
         if (res.isSuccess) this.router.navigate(back);
-        else this.deleteError.set(res.errorStatus || 'Помилка видалення');
+        else this.deleteError.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.deleteError.set(e.message)
     });

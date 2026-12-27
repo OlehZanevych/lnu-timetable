@@ -4,6 +4,9 @@ import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
+import { CountPipe } from './count-pipe';
 
 interface Department {
   id: string;
@@ -13,11 +16,13 @@ interface Department {
   phone?: string;
 }
 
+const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbreviation', 'email', 'phone'] };
+
 @Component({
   selector: 'app-department-list',
   templateUrl: './department-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink]
+  imports: [FormsModule, RouterLink, CountPipe]
 })
 export class DepartmentList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
@@ -91,16 +96,15 @@ export class DepartmentList implements OnInit, OnChanges {
   }
 
   saveCreate() {
-    const input: Record<string, any> = { facultyId: this.facultyId };
-    for (const f of ['name', 'abbreviation', 'email', 'phone']) {
-      if (this.createForm[f]) input[f] = this.createForm[f];
-    }
+    const { input, problem } = formInput(this.createForm, FIELDS, false);
+    if (problem) { this.createError.set(problem); return; }
+    input['facultyId'] = this.facultyId;
     const q = `mutation($input: DepartmentInputPayload!) { departments { createDepartment(department: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { input }).subscribe({
       next: (d: any) => {
         const res = d.departments.createDepartment;
         if (res.isSuccess) { this.closeCreate(); this.load(); }
-        else this.createError.set(res.errorStatus || 'Помилка операції');
+        else this.createError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.createError.set(e.message)
     });
@@ -127,16 +131,15 @@ export class DepartmentList implements OnInit, OnChanges {
   saveEdit() {
     const dept = this.editingDept();
     if (!dept) return;
-    const input: Record<string, any> = { facultyId: this.facultyId };
-    for (const f of ['name', 'abbreviation', 'email', 'phone']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
+    input['facultyId'] = this.facultyId;
     const q = `mutation($id: ID!, $input: DepartmentInputPayload!) { departments { updateDepartment(id: $id, department: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: dept.id, input }).subscribe({
       next: (d: any) => {
         const res = d.departments.updateDepartment;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

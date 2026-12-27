@@ -20,6 +20,8 @@ import { RoomAssignmentList } from './room-assignment-list';
 import { TimetableConstraintList } from './timetable-constraint-list';
 import { RoomPage, RoomGroupPage, CoursePage, CombinedGroupPage } from './entity-pages';
 import { TimetableView } from './timetable-view';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
 
 /** One academic group of the faculty, with what the timetable tab's three filters need. */
 interface FacultyGroup {
@@ -97,6 +99,8 @@ const SECTIONS: SectionDef[] = [
  * quietly moved somewhere else and left to wonder whether the link was wrong.
  */
 const SECTION_KEYS: FacultySection[] = SECTIONS.map((s) => s.key);
+
+const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbreviation', 'email', 'phone', 'website', 'buildingId'] };
 
 @Component({
   selector: 'app-faculty-page',
@@ -437,16 +441,14 @@ export class FacultyPage implements OnInit {
   closeEdit() { this.showEditForm.set(false); this.editError.set(''); }
 
   saveEdit() {
-    const input: Record<string, any> = {};
-    for (const f of ['name', 'abbreviation', 'email', 'phone', 'website', 'buildingId']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
     const q = `mutation($id: ID!, $input: FacultyInputPayload!) { faculties { updateFaculty(id: $id, faculty: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: this.facultyId, input }).subscribe({
       next: (d: any) => {
         const res = d.faculties.updateFaculty;
         if (res.isSuccess) { this.closeEdit(); this.loadFaculty(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });
@@ -461,7 +463,7 @@ export class FacultyPage implements OnInit {
       next: (d: any) => {
         const res = d.faculties.deleteFaculty;
         if (res.isSuccess) this.router.navigate(['/']);
-        else this.deleteError.set(res.errorStatus || 'Помилка видалення');
+        else this.deleteError.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.deleteError.set(e.message)
     });

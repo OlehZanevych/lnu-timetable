@@ -1,9 +1,9 @@
 # The printable class timetable (PDF)
 
-The **«Завантажити PDF»** button on five tabs — "Розклад факультету" (`/faculty/{id}`), "Розклад
+The **«Завантажити PDF»** button on six tabs — "Розклад факультету" (`/faculty/{id}`), "Розклад
 кафедри" (`/department/{id}`), "Розклад" on the lecturer page (`/lecturer/{id}`), "Розклад" on the
-room page (`/room/{id}`) and "Мій розклад" on «Мій кабінет» (`/me`) — produces the class timetable of
-the subject in question.
+room page (`/room/{id}`), "Розклад" on the academic group page (`/academic-group/{id}`) and "Мій
+розклад" on «Мій кабінет» (`/me`) — produces the class timetable of the subject in question.
 
 The document is built **entirely on the client**. The code is `pdf-writer.ts` (the engine),
 `timetable-grid.ts` (the grid), `timetable-report.ts` (the document itself) and `pdf-fonts.ts` (fonts
@@ -62,7 +62,7 @@ This is the central decision in the document, and it rests on a single predicate
 | **Department** | none | Institutions deliver lecturer timetables as a web service rather than as a sheet: at ЛНУ that is «ПС-Розклад» and the faculty pages, at КПІ it is schedule.kpi.ua |
 | **Lecturer** | none | the same |
 | **Room** | none | The room timetable is an internal instrument of the dispatch office and the academic affairs unit; КПІ does not even offer a filter by room |
-| **Academic group** | none | The same rows as the faculty sheet, cut to the one group a student belongs to and printed by that student from «Мій кабінет». What the institution approves and publishes is the faculty sheet as a whole; a slice of it taken by its reader is not separately approved, and its note says which of the two governs if they disagree |
+| **Academic group** | none | The same rows as the faculty sheet, cut to one group and printed from that group's page, or by a student of it from «Мій кабінет». What the institution approves and publishes is the faculty sheet as a whole; a slice of it taken by its reader is not separately approved, and its note says which of the two governs if they disagree |
 
 The reference sheets carry the line **«Довідковий документ. Затвердженню не підлягає»** instead,
 plus a note pointing at the faculty timetable as the one that is approved. Printing an approval block
@@ -104,7 +104,7 @@ An empty day is not printed at all; neither is an empty slot, so a five-class da
 eight rows of dashes. Columns beyond what landscape A4 will hold move to the next sheet: a timetable
 squeezed down to six-point type is not a document anyone reads.
 
-### List (lecturer, room)
+### List (lecturer, room, academic group)
 
 A sheet about a **single** subject is set as a list rather than as one tall column:
 
@@ -112,8 +112,8 @@ A sheet about a **single** subject is set as a list rather than as one tall colu
 | --- | --- | --- | --- | --- | --- | --- | --- |
 
 The last column names **the other side**: on a lecturer's sheet those are the groups, on a room's
-sheet the lecturer and the groups. Someone reading a personal timetable wants "when and where" in
-order, not a grid with one column filled in.
+sheet the lecturer and the groups, on an academic group's sheet the lecturer. Someone reading a
+personal timetable wants "when and where" in order, not a grid with one column filled in.
 
 ### Bell schedule and room legend
 
@@ -163,19 +163,19 @@ Positions are abbreviated the way ЛНУ timetables abbreviate them: `проф.`
 
 ## 6. Technical decisions
 
-### One grid for five screens and the document
+### One grid for six screens and the document
 
 `timetable-grid.ts` is a pure function,
 `buildTimetableGrid(entries, { columnMode, academicHourMinutes })`. `columnMode` decides what runs
 along the horizontal, and with it which of the five documents this is: `group` — the timetable a
 faculty publishes; `lecturer` — the departmental one; `room` — the room one; `single` — a single
-subject, which is what both the lecturer sheet and the academic-group sheet on «Мій кабінет» use. The
+subject, which is what the lecturer, room and academic-group sheets use. The
 same object feeds both `TimetableView` on screen and `timetable-report.ts` in the PDF, so a timetable
-rendered five ways is not five opportunities to disagree.
+rendered six ways is not six opportunities to disagree.
 
 The layout follows the **column count, not the kind**: one column prints as a list (day · пара · time
 · week · discipline · kind of class · room · the other party), several as a grid. That is why the
-academic-group sheet needed nothing but a title and a note — a student's own timetable is one column
+academic-group sheet needed nothing but a title and a note — one group's timetable is one column
 by construction, and the far column names the викладач rather than the groups, since a sheet about
 one group need not be told which group it is.
 
@@ -200,7 +200,7 @@ applies it.
 ### Semester
 
 `timetable_entries` **has no semester of its own** — it sits two joins away, on the curriculum item.
-So each of the five screens filters by `semesterParity` (a relational filter on the backend), with
+So each of the six screens filters by `semesterParity` (a relational filter on the backend), with
 the default taken from `current_semester_parity`. Without it autumn and spring overlap and rooms look
 doubly booked — which is exactly why the older, unfiltered and unscoped `/timetable` page was removed
 rather than repaired. On «Мій кабінет» the filter is the page's own: `TimetableView` hides its picker

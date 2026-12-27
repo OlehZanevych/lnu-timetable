@@ -4,6 +4,8 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
 import { sectionNav } from './section-route';
+import { ConfirmService } from './confirm-dialog';
+import { mutationError } from './wording';
 
 type GroupSection = 'members' | 'invitations';
 
@@ -69,6 +71,7 @@ const MAX_TTL_MINUTES = 30 * 24 * 60;
 export class UserGroupPage {
   private route = inject(ActivatedRoute);
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   auth = inject(AuthService);
 
   readonly groupId: string = this.route.snapshot.paramMap.get('id')!;
@@ -203,13 +206,22 @@ export class UserGroupPage {
     });
   }
 
-  removeMember(user: GroupMember) {
+  async removeMember(user: GroupMember) {
+    if (!await this.confirm.ask({
+      title: 'Вилучення з групи', question: 'Вилучити користувача з групи?', subject: this.memberName(user),
+      warning: 'Користувач утратить права, які мав завдяки цій групі.',
+      confirmLabel: 'Так, вилучити', irreversible: false
+    })) return;
     this.memberError.set('');
     const mutation = `mutation($userId: ID!, $groupId: ID!) {
       removeUserFromGroup(userId: $userId, groupId: $groupId) { isSuccess errorStatus }
     }`;
     this.gql.request(mutation, { userId: user.id, groupId: this.groupId }).subscribe({
-      next: () => this.loadMembers(),
+      next: (d: any) => {
+        const res = d.removeUserFromGroup;
+        if (res.isSuccess) this.loadMembers();
+        else this.memberError.set(mutationError(res.errorStatus, 'Не вдалося вилучити користувача з групи.'));
+      },
       error: (e) => this.memberError.set(e.message)
     });
   }
@@ -251,13 +263,22 @@ export class UserGroupPage {
       });
   }
 
-  deleteInvitation(invitation: Invitation) {
+  async deleteInvitation(invitation: Invitation) {
+    if (!await this.confirm.ask({
+      title: 'Видалення посилання', question: 'Видалити запрошення?',
+      warning: 'За цим посиланням більше ніхто не зможе приєднатися. Ті, хто вже приєднався, залишаться в групі.'
+    })) return;
     this.createError.set('');
     const mutation = `mutation($invitationId: ID!) {
       deleteGroupInvitation(invitationId: $invitationId) { isSuccess errorStatus }
     }`;
     this.gql.request(mutation, { invitationId: invitation.id }).subscribe({
-      next: () => {
+      next: (d: any) => {
+        const res = d.deleteGroupInvitation;
+        if (!res.isSuccess) {
+          this.createError.set(mutationError(res.errorStatus, 'Не вдалося видалити запрошення.'));
+          return;
+        }
         this.invitations.update((rows) => rows.filter((r) => r.id !== invitation.id));
         if (this.justCreated()?.id === invitation.id) this.justCreated.set(null);
       },

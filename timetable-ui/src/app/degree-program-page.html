@@ -49,7 +49,7 @@
                 <tr><th>Код</th><td>{{ s.code || '&mdash;' }}</td></tr>
                 <tr><th>Назва</th><td>{{ s.name || '&mdash;' }}</td></tr>
                 <tr><th>Ступінь</th><td>{{ degreeLabels[s.degree] || s.degree || '&mdash;' }}</td></tr>
-                <tr><th>Тривалість навчання</th><td>{{ s.durationSemesters }} семестр(ів)</td></tr>
+                <tr><th>Тривалість навчання</th><td>{{ s.durationSemesters | count: 'семестр' : 'семестри' : 'семестрів' }}</td></tr>
               </tbody>
             </table>
           </div>

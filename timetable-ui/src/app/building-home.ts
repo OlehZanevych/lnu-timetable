@@ -4,6 +4,8 @@ import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
 import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
 
 interface Building {
   id: string;
@@ -12,6 +14,8 @@ interface Building {
   city?: string;
   postalCode?: string;
 }
+
+const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['address', 'city', 'postalCode'] };
 
 @Component({
   selector: 'app-building-home',
@@ -88,16 +92,14 @@ export class BuildingHome {
   }
 
   saveCreate() {
-    const input: Record<string, any> = {};
-    for (const f of ['name', 'address', 'city', 'postalCode']) {
-      if (this.createForm[f]) input[f] = this.createForm[f];
-    }
+    const { input, problem } = formInput(this.createForm, FIELDS, false);
+    if (problem) { this.createError.set(problem); return; }
     const q = `mutation($input: BuildingInputPayload!) { buildings { createBuilding(building: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { input }).subscribe({
       next: (d: any) => {
         const res = d.buildings.createBuilding;
         if (res.isSuccess) { this.closeCreate(); this.load(); }
-        else this.createError.set(res.errorStatus || 'Помилка операції');
+        else this.createError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.createError.set(e.message)
     });
@@ -119,16 +121,14 @@ export class BuildingHome {
   saveEdit() {
     const b = this.editingBuilding();
     if (!b) return;
-    const input: Record<string, any> = {};
-    for (const f of ['name', 'address', 'city', 'postalCode']) {
-      if (this.editForm[f] !== undefined && this.editForm[f] !== '') input[f] = this.editForm[f];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
     const q = `mutation($id: ID!, $input: BuildingInputPayload!) { buildings { updateBuilding(id: $id, building: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: b.id, input }).subscribe({
       next: (d: any) => {
         const res = d.buildings.updateBuilding;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

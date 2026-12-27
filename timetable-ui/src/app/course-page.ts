@@ -15,6 +15,8 @@ import { MultiSelect } from './multi-select';
 import { compareUk } from './sort';
 import { CourseTagRef, courseLabel, courseTagNames } from './course-label';
 import { sectionNav } from './section-route';
+import { mutationError } from './wording';
+import { CountPipe } from './count-pipe';
 
 type CourseSection = 'info' | 'electives' | 'curricula' | 'working' | 'workloads' | 'timetable';
 
@@ -206,7 +208,7 @@ interface DeliveryRow {
   selector: 'app-course-page',
   templateUrl: './course-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterLink, FormsModule, SearchSelect, MultiSelect]
+  imports: [RouterLink, FormsModule, SearchSelect, MultiSelect, CountPipe]
 })
 export class CourseDetailPage implements OnInit {
   private route = inject(ActivatedRoute);
@@ -881,7 +883,7 @@ export class CourseDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.courses.updateCourse;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });
@@ -975,7 +977,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, id ? { id, input } : { input }).subscribe({
       next: (d: any) => {
         const res = id ? d.courses.updateCourse : d.courses.createCourse;
-        if (!res.isSuccess) { this.childError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.childError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         this.closeChildForm();
         this.load();
       },
@@ -998,7 +1000,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, { id: child.id, input }).subscribe({
       next: (d: any) => {
         const res = d.courses.updateCourse;
-        if (!res.isSuccess) { this.childError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.childError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         this.load();
       },
       error: (e) => this.childError.set(e.message)
@@ -1112,7 +1114,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, id ? { id, input } : { input }).subscribe({
       next: (d: any) => {
         const res = id ? d.curriculumItems.updateCurriculumItem : d.curriculumItems.createCurriculumItem;
-        if (!res.isSuccess) { this.itemError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.itemError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         this.closeItemForm();
         this.load();
       },
@@ -1150,7 +1152,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, { id: item.id }).subscribe({
       next: (d: any) => {
         const res = d.curriculumItems.deleteCurriculumItem;
-        if (!res.isSuccess) { this.itemError.set(res.errorStatus || 'Помилка видалення'); return; }
+        if (!res.isSuccess) { this.itemError.set(mutationError(res.errorStatus, 'Помилка видалення')); return; }
         this.load();
       },
       error: (e) => this.itemError.set(e.message)
@@ -1574,7 +1576,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, id ? { id, input } : { input }).subscribe({
       next: (d: any) => {
         const res = id ? d.lecturerWorkloads.updateLecturerWorkload : d.lecturerWorkloads.createLecturerWorkload;
-        if (!res.isSuccess) { this.workloadError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.workloadError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         this.closeWorkloadForm();
         this.load();
       },
@@ -1594,7 +1596,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, { id: card.id }).subscribe({
       next: (d: any) => {
         const res = d.lecturerWorkloads.deleteLecturerWorkload;
-        if (!res.isSuccess) { this.workloadError.set(res.errorStatus || 'Помилка видалення'); return; }
+        if (!res.isSuccess) { this.workloadError.set(mutationError(res.errorStatus, 'Помилка видалення')); return; }
         this.load();
       },
       error: (e) => this.workloadError.set(e.message)
@@ -1926,7 +1928,7 @@ export class CourseDetailPage implements OnInit {
       next: (d: any) => {
         this.entryChecking.set(false);
         const res = id ? d.timetableEntries.updateTimetableEntry : d.timetableEntries.createTimetableEntry;
-        if (!res.isSuccess) { this.entryError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.entryError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         this.closeEntryForm();
         this.load();
       },
@@ -1955,7 +1957,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, { id: entry.id }).subscribe({
       next: (d: any) => {
         const res = d.timetableEntries.deleteTimetableEntry;
-        if (!res.isSuccess) { this.entryError.set(res.errorStatus || 'Помилка видалення'); return; }
+        if (!res.isSuccess) { this.entryError.set(mutationError(res.errorStatus, 'Помилка видалення')); return; }
         this.load();
       },
       error: (e) => this.entryError.set(e.message)
@@ -2089,7 +2091,7 @@ export class CourseDetailPage implements OnInit {
       next: (d: any) => {
         const res = id ? d.workingCurriculumItems.updateWorkingCurriculumItem
                        : d.workingCurriculumItems.createWorkingCurriculumItem;
-        if (!res.isSuccess) { this.wciError.set(res.errorStatus || 'Помилка операції'); return; }
+        if (!res.isSuccess) { this.wciError.set(mutationError(res.errorStatus, 'Помилка операції')); return; }
         this.closeWciForm();
         this.load();
       },
@@ -2114,7 +2116,7 @@ export class CourseDetailPage implements OnInit {
     this.gql.request(q, { id: row.id }).subscribe({
       next: (d: any) => {
         const res = d.workingCurriculumItems.deleteWorkingCurriculumItem;
-        if (!res.isSuccess) { this.wciError.set(res.errorStatus || 'Помилка видалення'); return; }
+        if (!res.isSuccess) { this.wciError.set(mutationError(res.errorStatus, 'Помилка видалення')); return; }
         this.load();
       },
       error: (e) => this.wciError.set(e.message)
@@ -2142,7 +2144,7 @@ export class CourseDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.courses.deleteCourse;
         if (res.isSuccess) this.router.navigate(back);
-        else this.deleteError.set(res.errorStatus || 'Помилка видалення');
+        else this.deleteError.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.deleteError.set(e.message)
     });

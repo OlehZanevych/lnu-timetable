@@ -11,6 +11,10 @@ import { CONTROL_FORM_OPTIONS, HOUR_TYPE_OPTIONS, TEACHING_FORMAT_OPTIONS, toOpt
 import { WorkingCurriculumSummary } from './working-curriculum-summary';
 import { WorkingPlanItemInput, buildWorkingCurriculumPlan } from './working-curriculum-plan';
 import { CourseTagRef, courseLabel, courseTagNames } from './course-label';
+import { mutationError } from './wording';
+import { ConfirmService } from './confirm-dialog';
+import { CountPipe } from './count-pipe';
+import { WhenVisible, portions } from './when-visible';
 
 type DeptOption = Option & { facultyId: string };
 type GroupOption = Option & { courseYear: number };
@@ -102,10 +106,11 @@ const toWorkingPlanItem = (item: CurriculumItemNode): WorkingPlanItemInput => ({
   selector: 'app-working-curriculum-list',
   templateUrl: './working-curriculum-list.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink, SearchSelect, MultiSelect, WorkingCurriculumSummary]
+  imports: [FormsModule, RouterLink, SearchSelect, MultiSelect, WorkingCurriculumSummary, CountPipe, WhenVisible]
 })
 export class WorkingCurriculumList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
+  private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
   private settings = inject(GlobalPropertiesService);
 
@@ -126,6 +131,26 @@ export class WorkingCurriculumList implements OnInit, OnChanges {
   private readonly ADDABLE_HOUR_TYPES = new Set(['LECTURE', 'PRACTICAL', 'LAB', 'CONSULTATION', 'ASSESSMENT']);
 
   items = signal<CurriculumItemNode[]>([]);
+
+  search = signal('');
+  /** Only the items with a kind of work a кафедра should deliver and none does yet. */
+  onlyGaps = signal(false);
+
+  visibleItems = computed(() => {
+    const words = this.search().toLocaleLowerCase('uk').split(/\s+/).filter(Boolean);
+    const gaps = this.onlyGaps();
+    if (!words.length && !gaps) return this.items();
+    return this.items().filter((item) => {
+      if (gaps && !item.hours.some((h) => this.canAddWorkingItem(h.hourType) && h.hours > 0 && !h.workingCurriculumItems.length)) return false;
+      if (!words.length) return true;
+      const text = [
+        item.course ? courseLabel(item.course.name, item.course.tags, item.course.semester) : '',
+        ...item.hours.flatMap((h) => h.workingCurriculumItems.flatMap((w) => [w.department?.name, w.course?.name, this.groupNames(w)]))
+      ].join(' ').toLocaleLowerCase('uk');
+      return words.every((w) => text.includes(w));
+    });
+  });
+  itemPortions = portions(this.visibleItems, 25);
   error = signal('');
 
   /**
@@ -387,19 +412,24 @@ export class WorkingCurriculumList implements OnInit, OnChanges {
       next: (d: any) => {
         const res = d.workingCurriculumItems[op];
         if (res.isSuccess) { this.closeForm(); this.loadItems(); }
-        else this.formError.set(res.errorStatus || 'Помилка операції');
+        else this.formError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.formError.set(e.message)
     });
   }
 
-  remove(wci: WorkingItem) {
+  async remove(wci: WorkingItem) {
+    if (!await this.confirm.ask({
+      title: 'Видалення позиції робочого плану', question: 'Видалити позицію?',
+      subject: [wci.department?.name, this.groupNames(wci)].filter(Boolean).join(' — '),
+      warning: 'Навантаження викладачів за цією позицією та їхні заняття в розкладі буде видалено разом із нею.'
+    })) return;
     const q = `mutation($id: ID!) { workingCurriculumItems { deleteWorkingCurriculumItem(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: wci.id }).subscribe({
       next: (d: any) => {
         const res = d.workingCurriculumItems.deleteWorkingCurriculumItem;
         if (res.isSuccess) this.loadItems();
-        else this.error.set(res.errorStatus || 'Помилка видалення');
+        else this.error.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.error.set(e.message)
     });

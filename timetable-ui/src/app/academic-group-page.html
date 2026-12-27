@@ -25,6 +25,11 @@
       &#x2139; Інформація
     </button>
     <button type="button" class="faculty-nav-item"
+            [class.active]="activeSection() === 'timetable'"
+            (click)="selectSection('timetable')">
+      &#x1F4C5; Розклад
+    </button>
+    <button type="button" class="faculty-nav-item"
             [class.active]="activeSection() === 'students'"
             (click)="selectSection('students')">
       &#x1F393; Студенти
@@ -64,6 +69,16 @@
             </table>
           </div>
         }
+      }
+
+      <!-- ── The group's own timetable ── -->
+      @case ('timetable') {
+        <app-timetable-view
+          [academicGroupIds]="groupIds"
+          columnMode="single"
+          heading="Розклад занять групи"
+          [report]="{ kind: 'ACADEMIC_GROUP', subjectName: g?.name ?? '',
+                      facultyName: g?.degreeProgram?.faculty?.name ?? '' }" />
       }
 
       <!-- ── Students ── -->

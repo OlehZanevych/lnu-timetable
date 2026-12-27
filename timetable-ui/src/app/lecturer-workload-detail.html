@@ -31,7 +31,7 @@
     <div class="ws-header">
       <strong><a class="ent-link" [routerLink]="['/lecturer', s.lecturerId]">{{ s.name }}</a></strong>
       <span class="muted">
-        {{ s.distinctCourses }} дисциплін(и) &middot; {{ s.items.length }} позицій навантаження
+        {{ s.distinctCourses | count: 'дисципліна' : 'дисципліни' : 'дисциплін' }} &middot; {{ s.items.length | count: 'позиція' : 'позиції' : 'позицій' }} навантаження
       </span>
     </div>
 
@@ -121,7 +121,7 @@
   <div class="card wd-card">
     <div class="ws-header">
       <strong>Склад навантаження</strong>
-      <span class="muted">{{ s.items.length }} позицій</span>
+      <span class="muted">{{ s.items.length | count: 'позиція' : 'позиції' : 'позицій' }}</span>
     </div>
 
     @if (s.items.length) {
@@ -129,7 +129,7 @@
         <div class="wd-semester">
           <div class="wd-semester-header">
             <span>{{ group.title }}</span>
-            <span class="muted">{{ group.items.length }} позицій &middot; {{ group.hours }} год.</span>
+            <span class="muted">{{ group.items.length | count: 'позиція' : 'позиції' : 'позицій' }} &middot; {{ group.hours }} год.</span>
           </div>
           @if (group.items.length) {
             <table class="wci-table">
@@ -161,7 +161,7 @@
                     <td>{{ teachingFormatLabel(item.teachingFormat) }}</td>
                     <td>
                       @if (item.students !== undefined && item.teachingFormat === 'INDIVIDUALLY') {
-                        {{ item.students }} студент(ів)
+                        {{ item.students | count: 'студент' : 'студенти' : 'студентів' }}
                       } @else {
                         {{ item.groupNames.length ? item.groupNames.join(', ') : '—' }}
                       }

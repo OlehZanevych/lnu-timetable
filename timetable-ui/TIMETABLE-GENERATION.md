@@ -4,10 +4,10 @@ The faculty page's **«Формування розкладу»** tab (`/faculty/
 whole weekly schedule by itself. This document describes what it solves, what it is allowed to
 touch, the algorithm in full detail, and where it stops short.
 
-The solver is `src/app/timetable-solver.ts` and the search it runs, `src/app/timetable-gc-alns.ts` —
-pure TypeScript, no Angular, no GraphQL, no I/O, so it can be unit-tested against plain objects and run
-under Node as easily as in the browser. It runs in
-a **Web Worker** (`src/app/timetable-solver.worker.ts`), because the search is a tight synchronous
+The solver is `src/app/timetable-solver.ts` and the search it runs, `src/app/timetable-gc-alns.ts`
+(with `timetable-rules.ts` for what a constraint row means) — pure TypeScript, no Angular, no GraphQL,
+no I/O, so it can be unit-tested against plain objects and run under Node as easily as in the browser.
+It runs in a **Web Worker** (`src/app/timetable-solver.worker.ts`), because the search is a tight synchronous
 loop with no natural yield point and would otherwise freeze the page for exactly as long as the
 progress modal is supposed to be animating. `faculty-timetable-list.ts` maps the loaded data into
 the solver's input shape, shows progress, and applies the returned plan itself.
@@ -1024,11 +1024,11 @@ The writes are `updateTimetableEntry` then `createTimetableEntry` — moves befo
 class created into a slot never briefly shares it with the class being moved out of it — batched 25
 per GraphQL document under aliases, so a full faculty is ~20 requests rather than ~500. **No entry
 is ever deleted** by generation. A failing operation aborts the run and reports which kind of write
-failed; the tab reloads either way, so what did land is visible immediately. There is no
+failed; the tab reloads either way, so what did land is visible immediately, and can be undone. There is no
 transaction across batches: an abort halfway leaves the earlier batches committed, which is why the
 result is reloaded rather than assumed.
 
-### Two modes
+### Three modes
 
 - **лише невизначені заняття** — only blocks with no `timetable_entries` row are placed. Everything
   already scheduled is locked: it is loaded into the index so the new classes fit around it, but it
@@ -1036,6 +1036,17 @@ result is reloaded rather than assumed.
   fill what's missing" is the whole promise of that mode.
 - **перевизначити весь розклад** — every block of the faculty is free to move. External classes are
   still immovable.
+- **the ticked classes** — «Покращити час автоматично» on the board. Only they are movable; the rest is
+  locked where it is, and a class that is neither ticked nor placed is left out of the problem altogether,
+  because `locked` holds a class in its place and would leave one without a place free to be given one. The
+  budget follows from their number (3 s for fifteen, 45 s for several hundred). Two switches narrow the
+  search: keep each class in the room it has, and stay off Saturday (on by default). `keepWhatHelps` then
+  takes back, one at a time, every move the timetable is no worse without, and drops the plan if what is
+  left improves nothing. On the first-semester timetable in `data.sql`, ticking the 247 classes that break
+  something takes it from 620 clashes to none in 45 seconds, moving nothing else.
+
+Whatever the mode, the preview compares the whole faculty before and after — by the board's count, which
+includes broken constraint rows — and an applied plan can be undone from the page.
 
 ### Stopping early
 
@@ -1075,7 +1086,7 @@ up to a few dozen classes lifted and re-inserted (§5.1), 10 000–20 000 of the
   window, within `NOT_BEFORE`/`NOT_AFTER`, and within `MAX_CLASSES_PER_DAY` counted per calendar
   week.
 - No class belonging to another faculty is created, moved or deleted.
-- No `timetable_entries` row is ever **deleted** by generation, in either mode.
+- No `timetable_entries` row is ever **deleted** by generation, in any mode.
 - In "лише невизначені" mode, no existing entry of this faculty is touched at all.
 - The result is never worse than the best point the search passed through: the incumbent is only
   replaced by a lexicographically better one, and the run ends by restoring it.
@@ -1121,8 +1132,7 @@ up to a few dozen classes lifted and re-inserted (§5.1), 10 000–20 000 of the
 | `SolverOptions`, `DEFAULT_OPTIONS` | the parameters (§6) |
 | `OBJECTIVE_WEIGHTS`, `OBJECTIVE_EXPONENT` | β and α of Eq. (1) |
 | `Violations`, `SolverPhase`, `SolverProgress`, `SolverConflict`, `SolverAssignment`, `SolverUnplaced`, `SolverResult` | the output shapes |
-| `parseMinutes`, `makeRandom`, `weeksOverlap`, `timesOverlap`, `parityCode`, `PARITY_*`, `DAY_SLOTS` | small helpers |
-| `DayRules`, `NO_RULES`, `resolveRules`, `timeAllowed` | constraint resolution (§4.4) |
+| `makeRandom` | the seeded generator |
 | **`solveTimetable`** | everything below is a closure inside it |
 | `lecturerIdx` / `groupIdx` / `roomIdx` / `buildingIdx` / `abstractIdx`, `times`, `timesBySet` | interning (§1.1) |
 | `roomBuildingIdx`, `travelMatrix`, `travelBetween`, `abstractTravelMinutes`, `commuteMinutes`, `travelKnown` | the journeys (§1.2, §2.5) |
@@ -1135,6 +1145,10 @@ up to a few dozen classes lifted and re-inserted (§5.1), 10 000–20 000 of the
 | `Snapshot`, `restore`, `assignmentsFrom` | the timetable the search hands back (§4.5) |
 | `emit`, `personCap` / `roomCap` / `roomHasTimeRule`, the `runGcAlns` call | the hand-over (§5.1) |
 | `UNPLACED_REASON`, `collectConflicts` | the report |
+
+`timetable-rules.ts` is what the solver shares with the page's own checks (`timetable-board.ts`):
+`parseMinutes`, `weeksOverlap`, `timesOverlap`, `parityCode`, `PARITY_*`, `DAY_SLOTS`, and the constraint
+resolution of §4.4 — `DayRules`, `NO_RULES`, `resolveRules`, `timeAllowed`.
 
 `timetable-gc-alns.ts`, top to bottom — everything from the axis down is a closure inside
 **`runGcAlns`**:
@@ -1161,10 +1175,14 @@ up to a few dozen classes lifted and re-inserted (§5.1), 10 000–20 000 of the
 rooms are already an array and pass through untouched), `SolverRequest` (`solve` / `cancel`) and
 `SolverResponse` (`progress` / `done` / `error`).
 
-`faculty-timetable-list.ts` holds everything that talks to the outside: `buildProblem` (up to three
-GraphQL requests — the faculty-scoped constraints, abstract rooms and buildings, the by-id extras
-when a workload reaches outside the faculty, and the three aliased timetable slices — plus the
-mapping into `SolverProblem`), `solverOptions` (which sets `timeLimitMs` and nothing else),
+`timetable-surroundings.ts` reads what surrounds the faculty: the faculty-scoped constraints and
+buildings and the three aliased timetable slices, at once, then the by-id extras a workload reaches
+outside the faculty for, ten to a document. The page runs it when it opens, for its own checks, and again
+before every search.
+
+`faculty-timetable-list.ts` holds everything else that talks to the outside: `buildProblem` (that, mapped
+into `SolverProblem`), `present` and `keepWhatHelps` (what a run is worth, and trimming a «selected» one),
+`solverOptions` (which sets `timeLimitMs` and nothing else),
 `runSolver`, `buildPlan` (assignments → writes), `applyUpdates`/`applyCreates` (§9), and the modal's
 state machine (`loading → solving → preview → applying → done`, with `error` reachable from any of
 them). The blocks, bells and global properties it also feeds in are already in memory: the tab loads

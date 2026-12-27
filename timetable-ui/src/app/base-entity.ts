@@ -7,6 +7,18 @@ import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { AccessNeed, anywhereNeed } from './access-need';
 import { toResourceType } from './resource-type';
+import { ConfirmService } from './confirm-dialog';
+import { mutationError, recordsUk } from './wording';
+
+/**
+ * How many rows one request may bring. Every row is loaded, because the search box and the sorting
+ * both work on what is here: a limit below the size of the table silently hides the rest of it, which
+ * is what 1000 did to «Викладачі» (2134) and «Дисципліни» (3557). The page draws them in portions.
+ */
+const ROW_LIMIT = 20000;
+/** Rows drawn at first, and added each time the reader nears the end of the list. */
+const PAGE = 100;
+const COLLATOR = new Intl.Collator('uk', { numeric: true, sensitivity: 'base' });
 
 /** Shared CRUD logic for every entity page. Subclasses only provide `meta`. */
 @Directive()
@@ -46,8 +58,8 @@ export abstract class BaseEntity implements OnInit, OnChanges {
   /**
    * A free-text narrowing of the rows already loaded, for host pages that want a search box.
    *
-   * Client-side and deliberately so. The connection is fetched once with `limit: 1000` and no
-   * paging, so within a scope every candidate row is already here; a round trip per keystroke would
+   * Client-side and deliberately so. The connection is fetched once and whole,
+   * so within a scope every candidate row is already here; a round trip per keystroke would
    * be slower than the filter it replaces. It also needs no backend support — a `.filter` argument
    * is an equality on a column, which is not what "find the discipline whose name contains this" is.
    *
@@ -56,16 +68,55 @@ export abstract class BaseEntity implements OnInit, OnChanges {
    * a column that was hidden by `presets`.
    */
   @Input()
-  set search(val: string | null | undefined) { this._search.set((val ?? '').trim()); }
+  set search(val: string | null | undefined) { this.hostSearches = true; this.setSearch(val); }
   get search(): string { return this._search(); }
+  /** The host page draws its own search box, so the table does not add a second one. */
+  private hostSearches = false;
+
+  setSearch(val: string | null | undefined) {
+    this._search.set((val ?? '').trim());
+    this.shown.set(PAGE);
+  }
+
+  /** Worth a box of its own only when there is more than a glance's worth of rows. */
+  get offersSearch(): boolean { return !this.hostSearches && this.rows().length > 10; }
   private _search = signal('');
 
   /** The rows after {@link search}; what the table renders. */
   visibleRows = computed(() => {
     const q = this._search().toLocaleLowerCase('uk');
-    if (!q) return this.rows();
-    return this.rows().filter((row) => this.rowText(row).includes(q));
+    const rows = q ? this.rows().filter((row) => this.rowText(row).includes(q)) : this.rows();
+    const sort = this.sort();
+    const field = sort && this.meta.fields.find((f) => f.name === sort.field);
+    if (!field) return rows;
+    const keyed = rows.map((row) => ({ row, key: this.sortKey(row, field) }));
+    // An empty cell goes last whichever way the column is sorted: nobody sorts to find the blanks.
+    keyed.sort((a, b) => a.key === null ? (b.key === null ? 0 : 1) : b.key === null ? -1
+      : sort.dir * (typeof a.key === 'number' && typeof b.key === 'number'
+        ? a.key - b.key : COLLATOR.compare(String(a.key), String(b.key))));
+    return keyed.map((k) => k.row);
   });
+
+  /** The column the reader sorted by; null is the service's own order. */
+  sort = signal<{ field: string; dir: 1 | -1 } | null>(null);
+
+  /** Ascending, then descending, then back to the order the service sent. */
+  sortBy(f: FieldMeta) {
+    const now = this.sort();
+    this.sort.set(now?.field !== f.name ? { field: f.name, dir: 1 } : now.dir === 1 ? { field: f.name, dir: -1 } : null);
+    this.shown.set(PAGE);
+  }
+
+  private sortKey(row: any, f: FieldMeta): string | number | null {
+    if (f.type === 'number') return row[f.name] ?? null;
+    const text = String(this.display(row, f) ?? '');
+    return text === '' || text === '—' ? null : text;
+  }
+
+  /** How many of {@link visibleRows} are drawn so far. */
+  shown = signal(PAGE);
+  drawnRows = computed(() => this.visibleRows().slice(0, this.shown()));
+  drawMore() { this.shown.update((n) => n + PAGE); }
 
   /** Whether the search box, rather than an empty scope, is why nothing is listed. */
   filteredToNothing = computed(() =>
@@ -121,8 +172,12 @@ export abstract class BaseEntity implements OnInit, OnChanges {
 
   protected gql = inject(GraphqlService);
   protected auth = inject(AuthService);
+  private confirm = inject(ConfirmService);
+  readonly recordsUk = recordsUk;
 
   rows = signal<any[]>([]);
+  /** False until the first answer, so an empty table can say «Завантаження…» rather than «Даних ще немає». */
+  loaded = signal(false);
   options = signal<Record<string, Option[]>>({});
   editingId = signal<string | null>(null);
   showForm = signal(false);
@@ -302,16 +357,17 @@ export abstract class BaseEntity implements OnInit, OnChanges {
   load() {
     const m = this.meta;
     const v = new GqlVars();
-    const paging = `${v.arg('limit', 'Int!', 1000)}, ${v.arg('offset', 'Int!', 0)}`;
+    const paging = `${v.arg('limit', 'Int!', ROW_LIMIT)}, ${v.arg('offset', 'Int!', 0)}`;
     const filter = this.filterClause(v);
     const q = `${v.declaration()}{ ${m.namespace} { ${m.list}(${paging}${filter}) { nodes { ${this.selection()} } } } }`;
     this.gql.request(q, v.values).subscribe({
       next: (d: any) => {
         const nodes = d[m.namespace][m.list].nodes;
         this.rows.set(nodes);
+        this.loaded.set(true);
         this.loadAccessLevels(nodes);
       },
-      error: (e) => this.error.set(e.message)
+      error: (e) => { this.loaded.set(true); this.error.set(e.message); }
     });
   }
 
@@ -338,7 +394,7 @@ export abstract class BaseEntity implements OnInit, OnChanges {
       if (f.parentFilter) {
         // Load ref entities with their parent's info (e.g. departments with faculty { id name })
         const v = new GqlVars();
-        const limit = v.arg('limit', 'Int!', 1000);
+        const limit = v.arg('limit', 'Int!', ROW_LIMIT);
         const q = `${v.declaration()}{ ${r.namespace} { ${r.list}(${limit}) { nodes { id ${f.refLabel} faculty { id name } } } } }`;
         this.gql.request(q, v.values).subscribe((d: any) => {
           const opts = d[r.namespace][r.list].nodes.map((n: any) => ({
@@ -351,7 +407,7 @@ export abstract class BaseEntity implements OnInit, OnChanges {
         // Load parent entities (faculties) for the filter
         const pf = f.parentFilter;
         const pv = new GqlVars();
-        const pLimit = pv.arg('limit', 'Int!', 1000);
+        const pLimit = pv.arg('limit', 'Int!', ROW_LIMIT);
         const pq = `${pv.declaration()}{ ${pf.namespace} { ${pf.list}(${pLimit}) { nodes { id name } } } }`;
         this.gql.request(pq, pv.values).subscribe((d: any) => {
           const opts: Option[] = d[pf.namespace][pf.list].nodes.map((n: any) => ({ id: n.id, label: n.name }));
@@ -360,7 +416,7 @@ export abstract class BaseEntity implements OnInit, OnChanges {
       } else {
         const refFilterVal = this._refFilters[f.name];
         const v = new GqlVars();
-        const limit = v.arg('limit', 'Int!', 1000);
+        const limit = v.arg('limit', 'Int!', ROW_LIMIT);
         const extraFilter = refFilterVal && r.filterParam
           ? `, ${r.filterParam}: ${v.ref(r.filterParam, 'ID', refFilterVal)}` : '';
         const q = `${v.declaration()}{ ${r.namespace} { ${r.list}(${limit}${extraFilter}) { nodes { id ${f.refLabel} } } } }`;
@@ -483,19 +539,26 @@ export abstract class BaseEntity implements OnInit, OnChanges {
   }
 
   /**
-   * The one thing this form checks beyond «обов'язкове поле»: a number outside the range its column
-   * accepts.
+   * What this form refuses before sending: a required field left empty, two fields that exclude each
+   * other, and a number outside the range its column accepts.
    *
    * It is here rather than on the input because `min`/`max` attributes alone do nothing — Angular
    * puts `novalidate` on the forms it manages, so the browser never enforces them — and because of
-   * what the server does with the value if it gets through: a `CHECK` violation and a missing
-   * foreign key both arrive as `DataIntegrityViolationException`, and the generic handler reports
-   * either as the entity's `…_NOT_FOUND` status (see the service README's *Known limitations*). So
-   * «Семестр: 0» on a discipline would come back as "a referenced entity does not exist", which
-   * names the wrong problem entirely. Refusing it here is what keeps that limitation confined to
-   * callers who bypass the UI.
+   * what the server can say about it: a failed `CHECK` comes back as `INVALID_VALUE`, which does not
+   * name the field. This does.
    */
   private validate(): string {
+    for (const f of this.meta.fields) {
+      const v = this.form[f.name];
+      if (f.required && f.type !== 'boolean' && (v === undefined || v === null || String(v).trim() === '')) {
+        return `Заповніть поле «${f.label}».`;
+      }
+    }
+    const [a, b] = this.meta.exclusive ?? [];
+    if (a && b && this.form[a] && this.form[b]) {
+      const label = (name: string) => this.meta.fields.find((f) => f.name === name)?.label;
+      return `«${label(a)}» і «${label(b)}» не можна вказати разом — залиште щось одне.`;
+    }
     for (const f of this.meta.fields) {
       if (f.type !== 'number') continue;
       const raw = this.form[f.name];
@@ -522,20 +585,31 @@ export abstract class BaseEntity implements OnInit, OnChanges {
       next: (d: any) => {
         const res = d[m.namespace][op];
         if (res.isSuccess) { this.reset(); this.load(); }
-        else this.error.set(res.errorStatus || 'Помилка операції');
+        else this.error.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.error.set(e.message)
     });
   }
 
-  remove(row: any) {
+  /** «Іваненко Іван Іванович», «301 — Комп’ютерний клас», or simply the name — what to call a row. */
+  private rowName(row: any): string {
+    if (row.lastName) return [row.lastName, row.firstName, row.middleName].filter(Boolean).join(' ');
+    if (row.number) return [row.number, row.name].filter(Boolean).join(' — ');
+    return row.name ?? this.meta.fields.map((f) => this.display(row, f)).filter((v) => v !== '' && v !== '—').join(', ');
+  }
+
+  async remove(row: any) {
     const m = this.meta;
+    if (!await this.confirm.ask({
+      title: `Видалення: ${m.one}`, question: 'Видалити цей запис?', subject: this.rowName(row), warning: m.deleteWarning
+    })) return;
+    this.error.set('');
     const q = `mutation($id: ID!) { ${m.namespace} { delete${m.name}(id: $id) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: row.id }).subscribe({
       next: (d: any) => {
         const res = d[m.namespace][`delete${m.name}`];
         if (res.isSuccess) this.load();
-        else this.error.set(res.errorStatus || 'Помилка видалення');
+        else this.error.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.error.set(e.message)
     });

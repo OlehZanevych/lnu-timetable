@@ -5,6 +5,8 @@ import { GraphqlService } from './graphql.service';
 import { SearchSelect, Option } from './search-select';
 import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
+import { mutationError } from './wording';
+import { FormFields, formInput } from './form-input';
 
 interface Faculty {
   id: string;
@@ -15,6 +17,8 @@ interface Faculty {
   email: string;
   website: string;
 }
+
+const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbreviation', 'email', 'phone', 'website', 'buildingId'] };
 
 @Component({
   selector: 'app-faculty-home',
@@ -132,16 +136,14 @@ export class FacultyHome {
   }
 
   save() {
-    const input: Record<string, any> = {};
-    for (const f of ['name', 'abbreviation', 'email', 'phone', 'website', 'buildingId']) {
-      if (this.form[f]) input[f] = this.form[f];
-    }
+    const { input, problem } = formInput(this.form, FIELDS, false);
+    if (problem) { this.formError.set(problem); return; }
     const q = `mutation($input: FacultyInputPayload!) { faculties { createFaculty(faculty: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { input }).subscribe({
       next: (d: any) => {
         const res = d.faculties.createFaculty;
         if (res.isSuccess) { this.reset(); this.loadFaculties(); }
-        else this.formError.set(res.errorStatus || 'Помилка операції');
+        else this.formError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.formError.set(e.message)
     });
@@ -170,16 +172,14 @@ export class FacultyHome {
   saveEdit() {
     const f = this.editingFaculty();
     if (!f) return;
-    const input: Record<string, any> = {};
-    for (const key of ['name', 'abbreviation', 'email', 'phone', 'website', 'buildingId']) {
-      if (this.editForm[key] !== undefined && this.editForm[key] !== '') input[key] = this.editForm[key];
-    }
+    const { input, problem } = formInput(this.editForm, FIELDS, true);
+    if (problem) { this.editError.set(problem); return; }
     const q = `mutation($id: ID!, $input: FacultyInputPayload!) { faculties { updateFaculty(id: $id, faculty: $input) { isSuccess errorStatus } } }`;
     this.gql.request(q, { id: f.id, input }).subscribe({
       next: (d: any) => {
         const res = d.faculties.updateFaculty;
         if (res.isSuccess) { this.closeEdit(); this.loadFaculties(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });

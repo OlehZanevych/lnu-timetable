@@ -1,6 +1,7 @@
 import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 import { fmtNumber } from './curriculum-plan';
 import { WorkingCurriculumPlan } from './working-curriculum-plan';
+import { CountPipe } from './count-pipe';
 
 /**
  * The headline figures of a робочий навчальний план, and every rule it currently breaks.
@@ -13,6 +14,7 @@ import { WorkingCurriculumPlan } from './working-curriculum-plan';
  */
 @Component({
   selector: 'app-working-curriculum-summary',
+  imports: [CountPipe],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './working-curriculum-summary.html'
 })

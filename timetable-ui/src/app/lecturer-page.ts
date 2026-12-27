@@ -14,6 +14,8 @@ import { DeptFacultySelect, DeptOption } from './dept-faculty-select';
 import { compareUk } from './sort';
 import { courseLabel } from './course-label';
 import { sectionNav } from './section-route';
+import { mutationError } from './wording';
+import { CountPipe } from './count-pipe';
 
 type LecturerSection = 'info' | 'classes' | 'timetable';
 
@@ -71,7 +73,7 @@ interface ClassRow {
   selector: 'app-lecturer-page',
   templateUrl: './lecturer-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterLink, FormsModule, SearchSelect, DeptFacultySelect, TimetableView]
+  imports: [RouterLink, FormsModule, SearchSelect, DeptFacultySelect, TimetableView, CountPipe]
 })
 export class LecturerDetailPage implements OnInit {
   private route = inject(ActivatedRoute);
@@ -332,7 +334,7 @@ export class LecturerDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.lecturers.updateLecturer;
         if (res.isSuccess) { this.closeEdit(); this.load(); }
-        else this.editError.set(res.errorStatus || 'Помилка операції');
+        else this.editError.set(mutationError(res.errorStatus, 'Помилка операції'));
       },
       error: (e) => this.editError.set(e.message)
     });
@@ -351,7 +353,7 @@ export class LecturerDetailPage implements OnInit {
       next: (d: any) => {
         const res = d.lecturers.deleteLecturer;
         if (res.isSuccess) this.router.navigate(back);
-        else this.deleteError.set(res.errorStatus || 'Помилка видалення');
+        else this.deleteError.set(mutationError(res.errorStatus, 'Помилка видалення'));
       },
       error: (e) => this.deleteError.set(e.message)
     });

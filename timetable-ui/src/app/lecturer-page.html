@@ -111,7 +111,7 @@
         <div class="page-header">
           <div>
             <h2>Дисципліни та заняття</h2>
-            <p class="muted">{{ classes().length }} позицій навантаження &middot; {{ fmtNumber(s.hours) }} год</p>
+            <p class="muted">{{ classes().length | count: 'позиція' : 'позиції' : 'позицій' }} навантаження &middot; {{ fmtNumber(s.hours) }} год</p>
           </div>
         </div>
         <div class="card">

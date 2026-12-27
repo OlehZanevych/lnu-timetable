@@ -1,4 +1,5 @@
 import { Component, Input, OnChanges, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { GqlVars, GraphqlService } from './graphql.service';
@@ -9,6 +10,10 @@ import { MultiSelect } from './multi-select';
 import { HOUR_TYPE_OPTIONS, ONLINE_CLASS_PLATFORM_OPTIONS, SEMESTER_PARITY_OPTIONS, toOptions } from './entities';
 import { compareUk } from './sort';
 import { CourseTagRef, courseLabel } from './course-label';
+import { countUk, mutationError } from './wording';
+import { CountPipe } from './count-pipe';
+import { WhenVisible } from './when-visible';
+import { warnBeforeLosing } from './unsaved-work';
 
 /**
  * Лекції → Практичні → Лабораторні → …, taken from the one list that already states that order
@@ -139,6 +144,9 @@ interface CardForm {
   stamp: string;
 }
 
+/** Cards drawn at first, and added each time the reader nears the end. */
+const PAGE = 30;
+
 /**
  * «Призначення аудиторій» — where each class of a faculty is held.
  *
@@ -182,13 +190,15 @@ interface CardForm {
 @Component({
   selector: 'app-room-assignment-list',
   standalone: true,
-  imports: [FormsModule, RouterLink, SearchSelect, MultiSelect],
+  imports: [FormsModule, RouterLink, SearchSelect, MultiSelect, CountPipe, WhenVisible],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './room-assignment-list.html'
 })
 export class RoomAssignmentList implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
   private auth = inject(AuthService);
+
+  constructor() { warnBeforeLosing(() => this.changedCards().length > 0); }
 
   @Input() facultyId!: string;
 
@@ -354,7 +364,7 @@ export class RoomAssignmentList implements OnInit, OnChanges {
    */
   private loadRoomOptions() {
     const q = `query($roomLimit: Int!, $offset: Int!, $roomGroupLimit: Int!, $abstractRoomLimit: Int!) {
-      rooms { roomConnection(limit: $roomLimit, offset: $offset) { nodes { id number name faculty { id } } } }
+      rooms { roomConnection(limit: $roomLimit, offset: $offset) { nodes { id number name capacity faculty { id } } } }
       roomGroups { roomGroupConnection(limit: $roomGroupLimit, offset: $offset) { nodes {
         id name faculty { id } department { id faculty { id } }
       } } }
@@ -366,7 +376,8 @@ export class RoomAssignmentList implements OnInit, OnChanges {
       next: (d: any) => {
         this.baseRoomOptions.set((d.rooms.roomConnection.nodes ?? [])
           .filter((r: any) => !r.faculty || r.faculty.id === this.facultyId)
-          .map((r: any) => ({ id: r.id, label: r.name ? `${r.number} — ${r.name}` : r.number })));
+          .map((r: any) => ({ id: r.id, label: (r.name ? `${r.number} — ${r.name}` : r.number)
+            + (r.capacity ? `, ${countUk(r.capacity, 'місце', 'місця', 'місць')}` : '') })));
 
         this.baseRoomGroupOptions.set((d.roomGroups.roomGroupConnection.nodes ?? [])
           .filter((g: any) => (!g.faculty && !g.department)
@@ -712,6 +723,104 @@ export class RoomAssignmentList implements OnInit, OnChanges {
   /** How many classes still have nowhere in particular to be — the number the red cards count. */
   unassignedCount = computed(() => this.cards().filter((c) => this.isUnassigned(c)).length);
 
+  // ── Finding a class ───────────────────────────────────────────────────────
+
+  /** Words to look for in the discipline, the groups, the lecturers and the кафедра; all must be there. */
+  search = signal('');
+  /** Whether to list every class, only those nobody has placed, or only those somebody has. */
+  status = signal<'ALL' | 'NONE' | 'SET'>('ALL');
+  private shown = signal(PAGE);
+
+  onSearch(v: string) { this.search.set(v); this.shown.set(PAGE); }
+  onStatus(v: 'ALL' | 'NONE' | 'SET') { this.status.set(v); this.shown.set(PAGE); }
+
+  visibleCards = computed(() => {
+    const words = this.search().toLocaleLowerCase('uk').split(/\s+/).filter(Boolean);
+    const status = this.status();
+    return this.cards().filter((c) => {
+      if (status !== 'ALL' && this.isUnassigned(c) !== (status === 'NONE')) return false;
+      if (!words.length) return true;
+      const text = [c.courseLabel, this.hourTypeLabel(c.hourType), c.groupNames, c.lecturerNames, c.departmentName]
+        .join(' ').toLocaleLowerCase('uk');
+      return words.every((w) => text.includes(w));
+    });
+  });
+
+  /** A faculty has hundreds of classes and every card holds two pickers, so they are drawn in portions. */
+  drawnCards = computed(() => this.visibleCards().slice(0, this.shown()));
+  drawMore() { this.shown.update((n) => n + PAGE); }
+
+  // ── Several classes at once ───────────────────────────────────────────────
+
+  ticked = signal<ReadonlySet<string>>(new Set());
+  /** The place to give to every ticked class. */
+  bulk: CardForm = emptyForm();
+
+  /** The ticked classes still on the list — a tick on a card filtered away must not act unseen. */
+  tickedCards = computed(() => this.visibleCards().filter((c) => this.ticked().has(c.workloadId)));
+  allTicked = computed(() => this.visibleCards().length > 0 && this.tickedCards().length === this.visibleCards().length);
+
+  tick(card: ClassCard, on: boolean) {
+    this.ticked.update((ids) => {
+      const next = new Set(ids);
+      if (on) next.add(card.workloadId); else next.delete(card.workloadId);
+      return next;
+    });
+  }
+
+  tickAll(on: boolean) {
+    this.ticked.set(new Set(on ? this.visibleCards().map((c) => c.workloadId) : []));
+  }
+
+  bulkReady(): boolean {
+    const b = this.bulk;
+    return this.tickedCards().length > 0
+      && (b.mode === 'ONLINE' || (b.mode === 'ABSTRACT' ? !!b.abstractRoomId : b.roomIds.length + b.roomGroupIds.length > 0));
+  }
+
+  /** Fills in the ticked cards and stops there: «Зберегти всі» is a separate step, so the result can be looked over. */
+  applyBulk() {
+    if (!this.bulkReady()) return;
+    for (const card of this.tickedCards()) {
+      const { stamp } = this.form(card);
+      Object.assign(this.form(card), { ...this.bulk, roomIds: [...this.bulk.roomIds], roomGroupIds: [...this.bulk.roomGroupIds], stamp });
+    }
+    this.ticked.set(new Set());
+    this.bulk = emptyForm();
+  }
+
+  /** Cards whose draft differs from what is stored. Only a card that was opened or filled in has a draft. */
+  changedCards(): ClassCard[] {
+    return this.cards().filter((c) => this.formState[c.workloadId] && this.isDirty(c));
+  }
+
+  revertAll() { for (const c of this.changedCards()) this.revert(c); }
+
+  savingAll = signal('');
+
+  /** Saves every changed card, a few at a time, and reloads once at the end rather than after each. */
+  async saveAll() {
+    const queue = this.changedCards().filter((c) => this.canSave(c));
+    const total = queue.length;
+    if (!total || this.savingAll()) return;
+    const problems: string[] = [];
+    let finished = 0;
+    this.savingAll.set(`0 з ${total}`);
+    const worker = async () => {
+      for (let card = queue.shift(); card; card = queue.shift()) {
+        const problem = await this.write(card);
+        if (problem) problems.push(`${card.courseLabel}: ${problem}`);
+        this.savingAll.set(`${++finished} з ${total}`);
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+    this.savingAll.set('');
+    this.loadAll(); // clears `error`, so what went wrong is said after it
+    if (problems.length) {
+      this.error.set(`Не збережено ${problems.length} з ${total}. ${problems.slice(0, 3).join(' ')}`);
+    }
+  }
+
   /**
    * None of the three ways of holding a class has been chosen: no room, no room group, no abstract
    * room, and not online. The solver may then use any room of the faculty — which schedules
@@ -888,52 +997,50 @@ export class RoomAssignmentList implements OnInit, OnChanges {
    * and failing to write the online row leaves a class with nowhere to be, which the board tints red
    * and somebody will fix; writing the online row and failing to clear the rooms leaves a class that
    * claims to be in two places at once, which nothing on this page would show. The card stays in
-   * «Збереження…» until both have settled, and only then is the board reloaded.
+   * «Збереження…» until both have settled (`write`), and only then is the board reloaded.
    */
-  save(card: ClassCard) {
+  async save(card: ClassCard) {
+    if (!this.canSave(card)) return;
+    const problem = await this.write(card);
+    // `loadAll` clears `error` synchronously, hence the order: reload first, then state what went wrong.
+    this.loadAll();
+    if (problem) this.error.set(problem);
+  }
+
+  /** Both requests of one card's save. Answers with what went wrong, or '' — the caller reloads. */
+  private async write(card: ClassCard): Promise<string> {
     // The duration has to be echoed back (see the input below) and the column is
     // `CHECK (duration_hours BETWEEN 1 AND 4)`. If it somehow did not arrive, refusing is the only
     // honest option: substituting a number would write either a value the database rejects or, worse,
     // one it accepts and nobody chose.
-    if (!Number.isFinite(card.durationHours)) {
-      this.error.set('Не вдалося визначити тривалість заняття — оновіть сторінку.');
-      return;
-    }
-    if (!this.canSave(card)) return;
-    const f = this.form(card);
-    const mode = f.mode;
+    if (!Number.isFinite(card.durationHours)) return 'Не вдалося визначити тривалість заняття — оновіть сторінку.';
+    // As it reads now: a reload finishing meanwhile may reseed the draft.
+    const f = { ...this.form(card) };
     this.saving.update((ids) => new Set(ids).add(card.workloadId));
-    // Deliberately not clearing `error` here: a load may be in flight and this would erase its
-    // failure. A successful save reloads, and `loadAll` clears it there.
-    const done = () => this.saving.update((ids) => {
-      const next = new Set(ids);
-      next.delete(card.workloadId);
-      return next;
-    });
-
-    const q = `mutation($id: ID!, $input: LecturerWorkloadInputPayload!) {
-      lecturerWorkloads { updateLecturerWorkload(id: $id, lecturerWorkload: $input) { isSuccess errorStatus } }
-    }`;
-    this.gql.request(q, {
-      id: card.workloadId,
-      input: {
-        // `durationHours` is `Int!` on LecturerWorkloadInputPayload — non-null in the database and
-        // therefore required by the generated input type, so the operation is rejected outright
-        // without it. It is echoed back exactly as loaded; this page does not edit it.
-        durationHours: card.durationHours,
-        roomIds: mode === 'ROOMS' ? f.roomIds : [],
-        roomGroupIds: mode === 'ROOMS' ? f.roomGroupIds : [],
-        // A list of at most one: `lecturer_workload_abstract_rooms` is keyed on the workload alone.
-        abstractRoomIds: mode === 'ABSTRACT' && f.abstractRoomId ? [f.abstractRoomId] : []
-      }
-    }).subscribe({
-      next: (d: any) => {
-        const res = d.lecturerWorkloads.updateLecturerWorkload;
-        if (!res.isSuccess) { done(); this.error.set(res.errorStatus || 'Помилка операції'); return; }
-        this.saveOnline(card, f, mode, done);
-      },
-      error: (e) => { done(); this.error.set(e.message); }
-    });
+    try {
+      const q = `mutation($id: ID!, $input: LecturerWorkloadInputPayload!) {
+        lecturerWorkloads { updateLecturerWorkload(id: $id, lecturerWorkload: $input) { isSuccess errorStatus } }
+      }`;
+      const d: any = await firstValueFrom(this.gql.request(q, {
+        id: card.workloadId,
+        input: {
+          // `durationHours` is `Int!` on LecturerWorkloadInputPayload — non-null in the database and
+          // therefore required by the generated input type, so the operation is rejected outright
+          // without it. It is echoed back exactly as loaded; this page does not edit it.
+          durationHours: card.durationHours,
+          roomIds: f.mode === 'ROOMS' ? f.roomIds : [],
+          roomGroupIds: f.mode === 'ROOMS' ? f.roomGroupIds : [],
+          // A list of at most one: `lecturer_workload_abstract_rooms` is keyed on the workload alone.
+          abstractRoomIds: f.mode === 'ABSTRACT' && f.abstractRoomId ? [f.abstractRoomId] : []
+        }
+      }));
+      const res = d.lecturerWorkloads.updateLecturerWorkload;
+      return res.isSuccess ? await this.writeOnline(card, f) : mutationError(res.errorStatus, 'Помилка операції');
+    } catch (e: any) {
+      return e.message;
+    } finally {
+      this.saving.update((ids) => { const next = new Set(ids); next.delete(card.workloadId); return next; });
+    }
   }
 
   /**
@@ -945,59 +1052,38 @@ export class RoomAssignmentList implements OnInit, OnChanges {
    * already ends in one. The `id` argument of update and delete is the **workload's** id — this
    * entity is keyed on `lecturer_workload_id`, projected as `id`.
    */
-  private saveOnline(card: ClassCard, f: CardForm, mode: PlaceMode, done: () => void) {
-    // A failure here has already had the workload half applied, so the board on screen is stale
-    // whatever we say about it. `loadAll` clears `error` synchronously, hence the order: reload
-    // first, then state what went wrong, and let a failing load overwrite the message with its own.
-    const fail = (m: string) => { done(); this.loadAll(); this.error.set(m); };
-    const finish = () => { done(); this.loadAll(); };
-
-    // The mode as it was when the first request went out, not as the draft reads now: a reload
-    // triggered by another card in the meantime may have reseeded this draft.
-    const wantsOnline = mode === 'ONLINE';
-    if (!wantsOnline && !card.online) { finish(); return; }
-
-    if (!wantsOnline) {
-      const q = `mutation($id: ID!) {
+  private async writeOnline(card: ClassCard, f: CardForm): Promise<string> {
+    if (f.mode !== 'ONLINE') {
+      return !card.online ? '' : this.runOnline(`mutation($id: ID!) {
         lecturerWorkloadOnlineClasss { deleteLecturerWorkloadOnlineClass(id: $id) { isSuccess errorStatus } }
-      }`;
-      this.runOnline(q, { id: card.workloadId }, 'deleteLecturerWorkloadOnlineClass', finish, fail);
-      return;
+      }`, { id: card.workloadId }, 'deleteLecturerWorkloadOnlineClass');
     }
-
     // Empty is stored as NULL rather than as an empty string: «платформу не вказано» is an absence,
     // and for `platform` an empty string is not even a value the enum has.
     const text = (v: string): string | null => (v.trim() === '' ? null : v.trim());
-    const payload = {
+    const input = {
       lecturerWorkloadId: card.workloadId,
       platform: text(f.onlinePlatform),
       meetingUrl: text(f.onlineMeetingUrl),
       note: text(f.onlineNote)
     };
-
-    if (card.online) {
-      const q = `mutation($id: ID!, $input: LecturerWorkloadOnlineClassInputPayload!) {
-        lecturerWorkloadOnlineClasss { updateLecturerWorkloadOnlineClass(id: $id, lecturerWorkloadOnlineClass: $input) { isSuccess errorStatus } }
-      }`;
-      this.runOnline(q, { id: card.workloadId, input: payload }, 'updateLecturerWorkloadOnlineClass', finish, fail);
-    } else {
-      const q = `mutation($input: LecturerWorkloadOnlineClassInputPayload!) {
-        lecturerWorkloadOnlineClasss { createLecturerWorkloadOnlineClass(lecturerWorkloadOnlineClass: $input) { isSuccess errorStatus } }
-      }`;
-      this.runOnline(q, { input: payload }, 'createLecturerWorkloadOnlineClass', finish, fail);
-    }
+    return card.online
+      ? this.runOnline(`mutation($id: ID!, $input: LecturerWorkloadOnlineClassInputPayload!) {
+          lecturerWorkloadOnlineClasss { updateLecturerWorkloadOnlineClass(id: $id, lecturerWorkloadOnlineClass: $input) { isSuccess errorStatus } }
+        }`, { id: card.workloadId, input }, 'updateLecturerWorkloadOnlineClass')
+      : this.runOnline(`mutation($input: LecturerWorkloadOnlineClassInputPayload!) {
+          lecturerWorkloadOnlineClasss { createLecturerWorkloadOnlineClass(lecturerWorkloadOnlineClass: $input) { isSuccess errorStatus } }
+        }`, { input }, 'createLecturerWorkloadOnlineClass');
   }
 
   /** One shape for the three online mutations: same namespace, same `{ isSuccess errorStatus }`. */
-  private runOnline(q: string, vars: Record<string, unknown>, field: string,
-                    ok: () => void, fail: (message: string) => void) {
-    this.gql.request(q, vars).subscribe({
-      next: (d: any) => {
-        const res = d.lecturerWorkloadOnlineClasss?.[field];
-        if (!res?.isSuccess) { fail(res?.errorStatus || 'Помилка операції'); return; }
-        ok();
-      },
-      error: (e) => fail(e.message)
-    });
+  private async runOnline(q: string, vars: Record<string, unknown>, field: string): Promise<string> {
+    const d: any = await firstValueFrom(this.gql.request(q, vars));
+    const res = d.lecturerWorkloadOnlineClasss?.[field];
+    return res?.isSuccess ? '' : mutationError(res?.errorStatus, 'Помилка операції');
   }
+}
+
+function emptyForm(): CardForm {
+  return { mode: 'ROOMS', roomIds: [], roomGroupIds: [], abstractRoomId: '', onlinePlatform: '', onlineMeetingUrl: '', onlineNote: '', stamp: '' };
 }

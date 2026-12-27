@@ -1,7 +1,7 @@
 <div class="page-header">
   <div>
     <h2>Навантаження викладачів</h2>
-    <p class="muted">{{ groups().length }} позицій навчального плану</p>
+    <p class="muted">{{ groups().length | count: 'позиція' : 'позиції' : 'позицій' }} навчального плану</p>
   </div>
 </div>
 
@@ -72,10 +72,10 @@
               <td>{{ a.workloadLabel }}</td>
               <td>
                 @if (a.studentAssignments) {
-                  {{ a.studentAssignments.length }} студент(ів) розподілено між
-                  {{ a.lecturerIds.length }} викладач(ами)
+                  {{ a.studentAssignments.length | count: 'студент' : 'студенти' : 'студентів' }} розподілено між
+                  {{ a.lecturerIds.length | count: 'викладачем' : 'викладачами' : 'викладачами' }}
                 } @else {
-                  {{ a.lecturerIds.length ? a.lecturerIds.length + ' викладач(ів)' : '&mdash;' }}
+                  @if (a.lecturerIds.length) { {{ a.lecturerIds.length | count: 'викладач' : 'викладачі' : 'викладачів' }} } @else { &mdash; }
                 }
               </td>
             </tr>
@@ -112,10 +112,27 @@
 </div>
 }
 
-@if (combinedItems().length > 0) {
+@if (groups().length + combinedItems().length > 5) {
+  <div class="ce-toolbar">
+    <label class="ce-search">
+      <span>Пошук</span>
+      <input type="text" [ngModel]="search()" (ngModelChange)="search.set($event)" name="lwSearch"
+             placeholder="дисципліна, викладач, група або програма&hellip;" />
+    </label>
+    <label class="ce-check">
+      <input type="checkbox" [ngModel]="onlyUnassigned()" (ngModelChange)="onlyUnassigned.set($event)" name="lwOnlyUnassigned" />
+      <span>лише без викладача</span>
+    </label>
+    @if (visibleGroups().length + visibleCombined().length !== groups().length + combinedItems().length) {
+      <span class="muted">Знайдено: {{ visibleGroups().length + visibleCombined().length }}</span>
+    }
+  </div>
+}
+
+@if (visibleCombined().length > 0) {
   <h3>Об'єднані позиції</h3>
 
-  @for (c of combinedItems(); track c.id) {
+  @for (c of visibleCombined(); track c.id) {
     <div class="card wci-item-card">
       <div class="wci-item-header">
         <strong>
@@ -151,7 +168,7 @@
                 <tr>
                   <td>
                     @for (l of lecturerRefs(w); track l.id) {
-                      <a class="ent-link" [routerLink]="['/lecturer', l.id]">{{ l.name }}</a>@if (!$last) { , }
+                      <a class="ent-link" [routerLink]="['/lecturer', l.id]">{{ l.name }}</a>@if (!$last) {<span>, </span>}
                     } @empty { &mdash; }
                     @if (candidateLabels(w).length) {
                       <div class="lw-candidate-note">
@@ -189,7 +206,7 @@
   <h3>Позиції навчального плану</h3>
 }
 
-@for (group of groups(); track group.id) {
+@for (group of groupPortions.drawn(); track group.id) {
   <div class="card wci-item-card">
     <div class="wci-item-header">
       <strong>Семестр {{ group.semester }}</strong>
@@ -275,7 +292,7 @@
                     } @else {
                       <td>
                         @for (l of lecturerRefs(w); track l.id) {
-                          <a class="ent-link" [routerLink]="['/lecturer', l.id]">{{ l.name }}</a>@if (!$last) { , }
+                          <a class="ent-link" [routerLink]="['/lecturer', l.id]">{{ l.name }}</a>@if (!$last) {<span>, </span>}
                         } @empty { &mdash; }
                         @if (candidateLabels(w).length) {
                           <div class="lw-candidate-note">
@@ -315,7 +332,10 @@
     }
   </div>
 } @empty {
-  <p class="muted">Для цієї кафедри ще немає позицій робочого навчального плану.</p>
+  <p class="muted">{{ groups().length ? 'За цими умовами позицій не знайдено.' : 'Для цієї кафедри ще немає позицій робочого навчального плану.' }}</p>
+}
+@if (groupPortions.hasMore()) {
+  <p class="muted" (appWhenVisible)="groupPortions.more()">Завантаження решти&hellip;</p>
 }
 
 <!-- ── Create/Edit modal ── -->

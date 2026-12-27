@@ -12,6 +12,7 @@ import {
   LecturerStats, SPLIT_HOUR_TYPES, STAT_HOUR_TYPES, computeStats, totalsOf
 } from './workload-stats';
 import { loadDepartmentWorkloads } from './workload-tree';
+import { CountPipe } from './count-pipe';
 
 /** Which column the table is ordered by. Everything except the name orders numerically. */
 type SortKey = 'name' | 'total' | 'half1' | 'half2' | 'deviation';
@@ -32,7 +33,7 @@ type SortKey = 'name' | 'total' | 'half1' | 'half2' | 'deviation';
   selector: 'app-department-workload-summary',
   templateUrl: './department-workload-summary.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [FormsModule, RouterLink]
+  imports: [FormsModule, RouterLink, CountPipe]
 })
 export class DepartmentWorkloadSummary implements OnInit, OnChanges {
   private gql = inject(GraphqlService);
