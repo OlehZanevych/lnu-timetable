@@ -111,6 +111,17 @@ public class DynamicGraphQLSchemaBuilder {
         for (MutationDefinition mutDef : schemaDef.getMutations()) {
             buildMutationTypes(mutDef);
         }
+        addHandWrittenFields();
+    }
+
+    /** Gives each {@link HandWrittenApi} its say on types it did not build — see {@code fieldsOf}. */
+    private void addHandWrittenFields() {
+        for (HandWrittenApi api : handWrittenApis) {
+            builtTypes.replaceAll((name, type) -> {
+                List<GraphQLFieldDefinition> extra = api.fieldsOf(name);
+                return extra.isEmpty() ? type : type.transform(builder -> extra.forEach(builder::field));
+            });
+        }
     }
 
     private Map<Class<?>, List<QueryDefinition>> groupQueries(List<QueryDefinition> queries) {
@@ -600,8 +611,9 @@ public class DynamicGraphQLSchemaBuilder {
             .type(GraphQLNonNull.nonNull(GraphQLList.list(GraphQLNonNull.nonNull(GraphQLTypeReference.typeRef("Group"))))));
         queryBuilder.field(newFieldDefinition().name("searchUsers")
             .type(GraphQLNonNull.nonNull(GraphQLList.list(GraphQLNonNull.nonNull(GraphQLTypeReference.typeRef("User")))))
-            .description("Finds active accounts by name or e-mail, for the grantee picker on the access panels. " +
-                "Requires MANAGE somewhere; returns identity only. Queries shorter than two characters return nothing")
+            .description("Finds active accounts by name or e-mail, for the grantee picker on the access panels; returns " +
+                "identity only. A caller holding MANAGE nowhere is answered only for an exact e-mail address. " +
+                "Queries shorter than two characters return nothing")
             .argument(newArgument().name("query").type(GraphQLNonNull.nonNull(GraphQLString)))
             .argument(newArgument().name("limit").type(GraphQLInt)));
         queryBuilder.field(newFieldDefinition().name("accessLevels")

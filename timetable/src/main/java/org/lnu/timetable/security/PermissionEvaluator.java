@@ -49,7 +49,8 @@ import java.util.Set;
  *
  * <h2>The rule it implements</h2>
  * A caller's <em>effective level</em> on a row is the highest level among: their grants on that row,
- * their grants on any ancestor of it, and their university-wide ({@code GLOBAL}) grant. Levels do
+ * their grants on any ancestor of it, {@code MANAGE} on a row that names them as its owner
+ * ({@code @PermissionOwner}), and their university-wide ({@code GLOBAL}) grant. Levels do
  * not weaken on the way down — EDIT on a факультет is EDIT on everything under it. Each operation
  * then names the level it needs: update needs {@link AccessLevel#EDIT}, delete needs
  * {@link AccessLevel#FULL}, delegation needs {@link AccessLevel#MANAGE}.
@@ -483,6 +484,9 @@ public class PermissionEvaluator {
      * "may revoke a peer's grant" from "may revoke the grant that sits alongside my own", and it is
      * why the head of one кафедра cannot quietly unseat the head of the same кафедра while the
      * деканат above them can.
+     * <p>
+     * The owner of a row ({@code @PermissionOwner}) counts as above it: everybody else's access to it
+     * was given by them, or by somebody they gave it to.
      */
     public Mono<Boolean> holdsManageAbove(String resourceType, Long resourceId) {
         return grants.flatMap(g -> {
@@ -491,9 +495,10 @@ public class PermissionEvaluator {
             Class<?> entityClass = registry.getEntityClassByResourceType(resourceType);
             if (entityClass == null) return Mono.just(false);
             ResourceRef self = new ResourceRef(resourceType, resourceId);
-            return buildGraph(entityClass, List.of(resourceId)).map(graph -> graph.nodes().stream()
-                .anyMatch(ref -> !ref.equals(self)
-                    && AccessLevel.allows(g.byResource().get(ref), AccessLevel.MANAGE)));
+            return buildGraph(entityClass, List.of(resourceId)).flatMap(graph -> ownedAmong(List.of(self))
+                .map(owned -> !owned.isEmpty() || graph.nodes().stream()
+                    .anyMatch(ref -> !ref.equals(self)
+                        && AccessLevel.allows(g.byResource().get(ref), AccessLevel.MANAGE))));
         });
     }
 
@@ -510,10 +515,11 @@ public class PermissionEvaluator {
      * the rest of the request.
      */
     private Mono<Map<ResourceRef, AccessLevel>> resolveGraph(Class<?> entityClass, Collection<Long> ids) {
-        return grants.flatMap(g -> buildGraph(entityClass, ids).map(graph -> {
+        return grants.flatMap(g -> buildGraph(entityClass, ids).flatMap(graph -> ownedAmong(unresolved(graph.nodes())).map(owned -> {
             Map<ResourceRef, AccessLevel> levels = new HashMap<>();
             for (ResourceRef node : graph.nodes()) {
-                AccessLevel seed = resolved.containsKey(node) ? resolved.get(node) : g.byResource().get(node);
+                AccessLevel seed = resolved.containsKey(node) ? resolved.get(node)
+                    : owned.contains(node) ? AccessLevel.MANAGE : g.byResource().get(node);
                 if (seed != null) levels.put(node, seed);
             }
             // Propagate levels downward to a fixpoint. The edge set is small (hundreds of nodes at
@@ -540,7 +546,29 @@ public class PermissionEvaluator {
                 }
             }
             return levels;
-        }));
+        })));
+    }
+
+    private List<ResourceRef> unresolved(Collection<ResourceRef> nodes) {
+        return nodes.stream().filter(node -> !resolved.containsKey(node)).toList();
+    }
+
+    /** The nodes whose own row names this caller as its owner — see {@code @PermissionOwner}. */
+    private Mono<Set<ResourceRef>> ownedAmong(Collection<ResourceRef> nodes) {
+        Map<String, Set<Long>> byType = new LinkedHashMap<>();
+        for (ResourceRef node : nodes) {
+            if (node.isGlobal()) continue;
+            EntityMetadata md = registry.getMetadata(registry.getEntityClassByResourceType(node.resourceType()));
+            if (md.ownerColumn() == null) continue;
+            byType.computeIfAbsent(node.resourceType(), k -> new LinkedHashSet<>()).add(node.resourceId());
+        }
+        return Flux.fromIterable(byType.entrySet())
+            .flatMap(entry -> {
+                EntityMetadata md = registry.getMetadata(registry.getEntityClassByResourceType(entry.getKey()));
+                return graphRepo.fetchOwnedBy(md.tableName(), md.keyColumn(), md.ownerColumn(), userId, entry.getValue())
+                    .map(id -> new ResourceRef(entry.getKey(), id));
+            })
+            .collect(java.util.stream.Collectors.toSet());
     }
 
     private Mono<Graph> buildGraph(Class<?> entityClass, Collection<Long> ids) {

@@ -45,5 +45,8 @@ application-local.properties
 application-local.yml
 application-secrets.properties
 
+# Uploaded images, when the service is started from this directory (app.media.storage-path)
+/media/
+
 # Frontend build output copied in by scripts/build-ui.sh
 src/main/resources/static/

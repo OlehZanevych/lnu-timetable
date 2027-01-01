@@ -110,6 +110,10 @@ checking the plan against the volume, credit and elective-share limits — every
 `global_properties` row an administrator edits, not a constant, because the statutory figures change
 with the law and the rest differ between institutions by design.
 
+Faculties carry their emblem, and lecturers, students and accounts a photo. Uploads are optimised,
+stored once however many times they are sent, and belong to whoever uploaded them: see
+[Images](./timetable/README.md#images).
+
 Only one of those four is an approved document. The faculty timetable carries the «ЗАТВЕРДЖУЮ»
 approval block and a block of signatures; the department, lecturer, room and academic-group sheets
 are the same data cut a different way, print «Довідковий документ. Затвердженню не підлягає», and point back at the
@@ -138,7 +142,7 @@ npm install
 npm start
 ```
 
-`npm start` proxies `/graphql` to `http://localhost:8080`, so the service has to be up first.
+`npm start` proxies `/graphql` and `/media` to `http://localhost:8080`, so the service has to be up first.
 
 The desktop generator is optional and needs **Qt 6** and **CMake** on top of the above. It talks to
 the same service over the same `/graphql`, signs in with the same account, and is not needed to run
@@ -275,6 +279,9 @@ every bound parameter, including the ones behind `login`) stays on. And a comman
 through `ps`, so prefer the environment-variable forms — `SPRING_R2DBC_PASSWORD`,
 `APP_SECURITY_JWTSECRET` — for anything you would not commit.
 
+Uploaded images are kept in `app.media.storage-path`, which defaults to `media` under whatever directory
+the jar is started from; give it an absolute path, and back it up together with the database.
+
 The schema is still not created on startup: run `schema.sql` and `data.sql` against the target
 database once first.
 
@@ -302,7 +309,7 @@ self-service registration works from the first start rather than after an edit t
 
 | Document | What it covers |
 |---|---|
-| [`timetable/README.md`](./timetable/README.md) | the domain model and every table, the config-driven entity framework (no controllers, services, repositories or `.gqls` files) and the `HandWrittenApi` plug-in point for the parts of it that cannot be generated, the generated GraphQL surface and its query catalogue, N+1-safe relation batching, the Flyway migrations that carry a database forward, authentication, self-service registration and password recovery, group invitation links and the one rule that governs a group's membership, the levelled permission model — how it is evaluated, how it is published to the client, and why an entity that declares no owner does not start — and the person link that says who an account is |
+| [`timetable/README.md`](./timetable/README.md) | the domain model and every table, the config-driven entity framework (no controllers, services, repositories or `.gqls` files) and the `HandWrittenApi` plug-in point for the parts of it that cannot be generated, the generated GraphQL surface and its query catalogue, N+1-safe relation batching, the Flyway migrations that carry a database forward, authentication, self-service registration and password recovery, group invitation links and the one rule that governs a group's membership, uploaded images and where their files live, the levelled permission model — how it is evaluated, how it is published to the client, and why an entity that declares no owner does not start — and the person link that says who an account is |
 | [`timetable-ui/README.md`](./timetable-ui/README.md) | the two UI architectures that coexist, every page and child-list widget, the tab of a drill-down page in the URL, editing and deleting from a drill-down page and the links that lead between them, «Мій кабінет», the registration and password-recovery screens, the group pages and the screen an invitation link opens, the travel-time matrix, how every value reaches the service as a GraphQL variable, the reusable form controls, the pure modules that hold the logic, Ukrainian sorting and collation, and the permission-aware UI — which button each level opens, which screens and tabs hide themselves entirely, and the «Немає доступу» card that answers a link to one of them |
 | [`timetable-ui/WORKLOAD-GENERATION.md`](./timetable-ui/WORKLOAD-GENERATION.md) | assigning lecturers to working curriculum items: constraint semantics, the three passes, complexity, a worked example, and what is and isn't guaranteed |
 | [`timetable-ui/scripts/workload-bench/README.md`](./timetable-ui/scripts/workload-bench/README.md) | the benchmark behind that algorithm — 48 synthetic department instances, how they are sized from the statutory 600-hour ceiling, every metric defined, and the before-and-after of the optimisation |
@@ -392,6 +399,7 @@ lnu-timetable/
 │   │   ├── controller/   IndexController / FrontendController — the two owners of "/"
 │   │   ├── domain/       annotated POJOs, one per table
 │   │   ├── framework/    the config-driven engine (metadata → schema → SQL)
+│   │   ├── media/        uploaded images — the one thing that does not go through GraphQL
 │   │   ├── mail/         MailService — the two e-mailed one-time links, over SMTP
 │   │   └── security/     JWT, the entity-scoped levelled permission model, and
 │   │                     self-service registration / password recovery

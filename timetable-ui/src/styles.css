@@ -101,8 +101,9 @@ tbody tr:hover { background: #f7f9fc; }
   display: flex; align-items: center; justify-content: center;
   font-family: Georgia, serif; font-size: 18px; font-weight: 700;
   color: var(--navy); text-decoration: none; text-align: center; line-height: 1.1;
-  padding: 6px; transition: border-color .15s, box-shadow .15s;
+  overflow: hidden; transition: border-color .15s, box-shadow .15s;
 }
+.faculty-logo .avatar { width: 100% !important; height: 100% !important; font-size: 18px !important; background: none; color: inherit; }
 .faculty-logo:hover { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(29,79,145,.15); }
 
 .faculty-list-body { flex: 1; min-width: 0; }
@@ -1031,3 +1032,40 @@ button:disabled { opacity: .55; cursor: default; }
 .ra-tick { width: 16px; height: 16px; flex: none; }
 .save-bar { position: sticky; bottom: 12px; z-index: 20; display: flex; align-items: center; gap: 12px; margin-top: 14px;
   padding: 10px 16px; background: #fff; border: 1px solid var(--gold); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+
+/* ── Pictures: an emblem, a portrait, or the initials in their place ── */
+.avatar { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden;
+  border-radius: 50%; background: #e8eef8; color: var(--navy); font-family: Georgia, serif; font-weight: 700; line-height: 1; }
+/* The upper part of a portrait is where the face is. */
+.avatar img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; }
+/* An emblem is a whole shape, often a shield or a seal: it is fitted in, with air around the corners. */
+.avatar-emblem:not(.avatar-empty) { background: #fff; }
+.avatar-emblem img { object-fit: contain; padding: 8%; }
+.avatar-cell { width: 44px; padding-right: 0; }
+.avatar-button { padding: 0; background: none; border-radius: 50%; display: block; }
+.avatar-button:hover { background: none; box-shadow: 0 0 0 3px rgba(29,79,145,.15); }
+
+.profile-image { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 16px 20px; border: 2px dashed transparent; border-radius: 10px; }
+.profile-image.dropping { border-color: var(--blue); background: #eef2f9; }
+.profile-image-side { min-width: 0; }
+.profile-image-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+.profile-image p { margin: 4px 0 0; }
+.modal .profile-image { padding: 0 0 16px; }
+
+.user-menu-me { display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; }
+.user-menu-me:hover { text-decoration: underline; }
+
+/* ── «Мої зображення» ── */
+.profile-library { margin: 28px 0 10px; }
+.il-cleanup { padding: 14px 20px; margin-bottom: 14px; }
+.il-cleanup p { margin: 0 0 12px; font-size: 14px; max-width: 70ch; }
+.il-cleanup .entity-form .actions { width: auto; }
+.il-grid { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.il-grid > li { display: flex; flex-direction: column; }
+.il-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #f4f6fa; }
+.il-body { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; font-size: 13px; flex: 1; }
+.il-body strong { overflow-wrap: anywhere; }
+.il-body .muted { margin: 0; }
+.il-actions { display: flex; gap: 6px; padding: 0 12px 12px; }
+.il-actions button { padding: 4px 10px; font-size: 12px; }

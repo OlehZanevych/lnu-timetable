@@ -42,6 +42,7 @@ runs perfectly well without them and simply cannot send a link.
 | `/etc/logrotate.d/lnu-timetable` | weekly rotation of `run/update.log` |
 | `run/timetable.jar` | the deployed artifact — see *The deployed jar* below |
 | `run/update.log` | what the update job has been doing |
+| `/var/lib/lnu-timetable/media` | uploaded images — see *Uploaded images* below |
 
 `run/` is git-ignored. Nothing secret is written inside the repository, which matters here more than
 usual: the update job runs `git pull` against this working tree every ten minutes.
@@ -207,6 +208,20 @@ See the service README's [Self-service registration and password
 recovery](../../timetable/README.md#self-service-registration-and-password-recovery) for what those
 links are, and for the two things Microsoft's side decides about whether that mailbox may
 authenticate with a password at all.
+
+### Uploaded images
+
+`run-service.sh` keeps them in `/var/lib/lnu-timetable/media`, outside the checkout; set
+`APP_MEDIA_STORAGEPATH` in `/etc/lnu-timetable/service.env` to put them elsewhere. Three things follow:
+
+- **Back it up with the database.** A dump holds the rows and not the files. Dump first, then copy the
+  directory: a file with no row is harmless, a row with no file is a broken picture.
+- **Leave memory for it.** A large photograph takes up to about 600 MB of heap while it is processed,
+  and two are processed at once. The JVM's default heap is a quarter of the machine's memory; on a
+  small one set `JAVA_OPTS=-Xmx1500m`, or `APP_MEDIA_MAXCONCURRENTJOBS=1`.
+- **nginx in front has a limit of its own**, one megabyte by default: `client_max_body_size 64m;`.
+
+`--uninstall` leaves the directory alone.
 
 ## Day to day
 

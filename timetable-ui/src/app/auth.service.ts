@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { Observable, catchError, finalize, forkJoin, map, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
 import { GraphqlService } from './graphql.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
+import type { ImageRef } from './images';
 import { AccessNeed, GLOBAL_RESOURCE_TYPE, isRowNeed } from './access-need';
 
 export interface CurrentGroup {
@@ -40,6 +41,8 @@ export interface CurrentUser {
   studentId: string | null;
   groups: CurrentGroup[];
   permissions: PermissionGrant[];
+  /** The photo this account set for itself, sized for the header and «Мій профіль» alike. */
+  profileImage: ImageRef | null;
   /** The university-wide level this account holds, or null. `MANAGE` is what `isAdmin` means. */
   globalLevel: AccessLevel | null;
   /**
@@ -464,12 +467,13 @@ export class AuthService {
 
   refreshMe(): Observable<CurrentUser | null> {
     if (this.meInFlight) return this.meInFlight;
-    const q = `{ me { id email firstName lastName mustChangePassword isAdmin lecturerId studentId
+    const q = `query($size: Int) { me { id email firstName lastName mustChangePassword isAdmin lecturerId studentId
+      profileImage { id url(size: $size) }
       globalLevel creatableResourceTypes
       groups { id name description }
       permissions { id granteeType resourceType resourceId level resourceLabel }
     } }`;
-    this.meInFlight = this.gql.request<{ me: CurrentUser | null }>(q).pipe(
+    this.meInFlight = this.gql.request<{ me: CurrentUser | null }>(q, { size: 192 }).pipe(
       tap((d) => this.currentUser.set(d.me)),
       map((d) => d.me),
       finalize(() => { this.meInFlight = null; }),

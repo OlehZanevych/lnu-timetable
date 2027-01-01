@@ -31,7 +31,7 @@ npm install        # first time, and whenever package.json has changed
 npm start          # ng serve on http://localhost:4200
 ```
 
-`npm start` proxies `/graphql` → `http://localhost:8080` (`src/proxy.conf.json`), so the
+`npm start` proxies `/graphql` and `/media` → `http://localhost:8080` (`src/proxy.conf.json`), so the
 backend must be running. Then open **http://localhost:4200**.
 
 ```bash
@@ -92,7 +92,7 @@ repository root runs it and copies `dist/timetable-ui/browser/` into the service
 Boot jar — so the whole system deploys as a single artifact.
 
 Nothing in this project changes between the two modes. `GraphqlService` posts to the relative path
-`/graphql`, so being served from the same origin as the API needs no configuration at all;
+`/graphql` and `ImageService` to `/media/images`, so being served from the same origin as the API needs no configuration at all;
 `src/proxy.conf.json` exists only because `ng serve` runs on a port of its own. Deep links keep
 working because the service answers any dotless path with `index.html` — that rule, and the one
 limit it carries, is written up in the [service
@@ -175,13 +175,19 @@ src/app/
 │                             #   «Немає доступу» when it is not
 ├── resource-access.ts/.html  # ResourceAccessPanel: who can reach one resource, and the form for
 │                             #   delegating it — the «Доступ» tab of a faculty and a department
+├── images.ts                 # ImageService: uploads a picture and links it to something; converts in
+│                             #   the browser what the service cannot read (see Pictures)
+├── avatar.ts                 # Avatar: a picture in a circle, or initials
+├── profile-image.ts          # ProfileImageEditor: that picture with «Додати» / «Змінити» / «Прибрати»
+├── image-library.ts/.html    # ImageLibrary: uploaded images, where each is used, and the clean-up
+├── profile-page.ts           # "/profile" — «Мій профіль»: the account's photo and its uploads
 ├── login-page.ts/.html       # "/login"
 ├── change-password-page.ts/.html  # "/change-password" — forced after signing in with a temporary password
 ├── account-request-page.ts/.html  # "/register" and "/forgot-password" — asks for an e-mail address
 │                             #   and reports what the service found; one component, data.mode apart
 ├── account-link-page.ts/.html     # "/register/:token" and "/reset-password/:token" — what a link in
 │                             #   an e-mail opens; checks the link, then sets the password
-├── admin-page.ts/.html       # "/admin" — accounts, group *creation* and access management
+├── admin-page.ts/.html       # "/admin" — accounts, group *creation*, access and uploaded images
 │                             #   (admin-only); group membership lives on the group's own page
 ├── user-groups-page.ts/.html # "/user-groups" — the groups this account may administer
 ├── user-group-page.ts/.html  # "/user-group/:id/:section" — one group: «Учасники» and
@@ -556,6 +562,9 @@ column is to show which row *is* the default one; `edit(row)` seeds the form wit
 rather than `?? ''`, because `''` would also be read as "empty"; and `buildInput` always sends the
 value, since an unticked box is a value rather than an absence. Without the last two, a set could
 be made the default but never un-made.
+
+An entity may declare **`image`** (`'FACULTY'`, `'LECTURER'`, `'STUDENT'`): its table opens with a column
+of avatars and its edit form with the picture's editor. See [Pictures](#pictures-imagests-avatarts-profile-imagets-image-libraryts).
 
 An entity may also declare `detailRoute` — the path of its own drill-down page. Set it, and every
 generic table of that entity grows an **«Відкрити →»** link in its actions column: not only the
@@ -1068,7 +1077,8 @@ The room page is smaller: details, and the occupancy grid. That view is the one 
 institutions essentially never publish — ЛНУ offers it as an internal mode of «ПС-Розклад», КПІ has
 no room filter at all — and the printed sheet says so.
 
-Both «Інформація» tabs **edit and delete their subject** as well, on the pattern below.
+Both «Інформація» tabs **edit and delete their subject** as well, on the pattern below, and the
+lecturer's shows and changes their photo.
 
 #### Editing and deleting from a drill-down page
 
@@ -2082,6 +2092,26 @@ and Escape work without a mouse; and at most 200 options are drawn, with a line 
   since a кафедра picker with no faculty filter over every department in the university is the one
   field of that form nobody could use.
 
+### Pictures (`images.ts`, `avatar.ts`, `profile-image.ts`, `image-library.ts`)
+
+- **`Avatar`** shows an image in a circle, or initials. Ask GraphQL for twice its CSS size:
+  `profileImage { id url(size: $size) }`. The address is temporary — re-query, never store it.
+- **`ProfileImageEditor`** is `Avatar` with «Додати», «Змінити» and «Прибрати», by button or by dropping a
+  file. It saves at once rather than with the form around it, because the picture has its own
+  permission and its own requests, and emits `changed` for the host to reload. It is on the
+  «Інформація» tab of a faculty and a lecturer, on the edit form of any generic table whose entity sets
+  `image` in `entities.ts` (Faculty, Lecturer, Student — which also gives that table a column of
+  avatars), on `/profile`, and behind each account's avatar on `/admin`.
+- **`ImageService.upload`** sends the file as it is. If the service answers `UNSUPPORTED_FORMAT`, the
+  browser redraws it on a canvas as JPEG or PNG and sends that: this is how WebP, AVIF, SVG and, in
+  Safari, HEIC work. A converted picture is limited to 16 megapixels, the most every browser will draw.
+- **`ImageLibrary`** lists uploads: where each is used, deleting one that is not, and sharing one through
+  `ResourceAccessPanel`. With `scope="ALL"`, on `/admin`, it covers everybody's and adds
+  «Видалити невикористані», which counts what would go before asking, and by default spares the last
+  three hours.
+
+Under `ng serve`, `src/proxy.conf.json` forwards `/media` to the service as well as `/graphql`.
+
 ### Academic terms (`entities.ts`)
 
 `curriculum_items.semester` counts semesters across the whole programme: 1–8 for a bachelor's,
@@ -2143,7 +2173,8 @@ is noticeable on the larger lists (a degree programme can have 200+ courses).
 | `/register`, `/forgot-password` | `AccountRequestPage` | **lazy** — no guard; one component, `data.mode` apart: the form that asks for an address and reports what the service found |
 | `/register/:token`, `/reset-password/:token` | `AccountLinkPage` | **lazy** — no guard; one component again: the form a link from an e-mail opens, which sets the password |
 | `/change-password` | `ChangePasswordPage` | `authGuard` only — reachable while `mustChangePassword` is set |
-| `/admin` | `AdminPage` | **lazy** — `authGuard` + `adminGuard`; accounts, group creation, access and the person link. Group *membership* is on the group's own page |
+| `/admin` | `AdminPage` | **lazy** — `authGuard` + `adminGuard`; accounts, group creation, access, the person link and uploaded images. Group *membership* is on the group's own page |
+| `/profile` | `ProfilePage` | **lazy** — «Мій профіль»: the account's own photo, and every image it has uploaded |
 | `/user-groups` | `UserGroupsPage` | **lazy** — `authGuard` only: the groups this caller may administer, which is not the same question as «is this an administrator» |
 | `/user-group/:id/:section` | `UserGroupPage` | **lazy** — one group: «Учасники» and «Посилання-запрошення» |
 | `/join/:token` | `JoinGroupPage` | **lazy** — `authGuard`; the screen an invitation link opens |
@@ -2200,7 +2231,7 @@ Every link in that group except «Корпуси» is hidden from an account the
 refuse, on exactly the answer that screen gives, so a visible link always opens something usable;
 «Корпуси» stays because it is also the way to a корпус and its аудиторії, and its own buttons are
 gated instead. The top bar carries the
-signed-in user's name, an «АДМІН» badge where it applies, and the password / sign-out controls.
+signed-in user's photo and name, linking to «Мій профіль», an «АДМІН» badge where it applies, and the password / sign-out controls.
 `CombinedGroup` has no sidebar link of its own — it's only reachable embedded in the Faculty page's
 "Об'єднані групи" tab (see above), not as a route of its own.
 
@@ -2214,24 +2245,25 @@ link either, and that is deliberate: nobody navigates to a discipline or a room 
 arrive from the list they were already reading. Every such list carries an «Відкрити →» link in its
 last column, driven by `EntityMeta.detailRoute` (see [Generic CRUD
 tables](#generic-crud-tables-entitiests--baseentity)), so the route is reachable from wherever the
-entity is mentioned rather than from one place. They are three of the sixteen `loadComponent`
+entity is mentioned rather than from one place. They are three of the seventeen `loadComponent`
 routes in the file. Each pulls in `TimetableView`, the grid and — on the Course page — the whole aggregation
 of curricula and workloads, and the cost of deferring them is one extra request the first time a
 user opens one.
 
-The other thirteen are there on the same reasoning, and the list has grown as the application has.
+The other fourteen are there on the same reasoning, and the list has grown as the application has.
 «Мій кабінет» mounts `TimetableView` and is opened only by an account that is a person; the
 administration console carries its own queries, including the full lecturer and student lists behind
 the person pickers, and is opened only by an administrator; the three group screens
 («Групи користувачів», one group, and the page an invitation link opens) are each a whole screen with
-its own queries, and two of the three are opened by a handful of accounts a handful of times; `/global-properties` and
+its own queries, and two of the three are opened by a handful of accounts a handful of times;
+«Мій профіль» brings the image library and the access panel with it; `/global-properties` and
 `/building-travel-times` are single-purpose editors with stylesheets of their own; the four
 self-service routes are two components between them, each a whole screen opened once in the lifetime
 of an account. `FacultyPage` and `DepartmentDetailPage` moved the most: `FacultyPage` alone pulls in
 every tab it can show — the department, degree programme and group lists, the room and course pages,
 the constraint editors and the timetable view — and it is not on the path to the one screen most
-people open the application for. Together the sixteen take the initial chunk from just over the
-1.00 MB error budget to **815 kB**.
+people open the application for. Together the seventeen take the initial chunk from just over the
+1.00 MB error budget to **840 kB**.
 
 The budget is worth stating plainly, because it is the thing that keeps forcing these decisions: the
 production build *fails* above 1.00 MB and warns above 500 kB. Anything added to a route that is
@@ -2713,7 +2745,8 @@ button just avoids a wasted round trip through a request the server would reject
 
 ### Delegating access (`ResourceAccessPanel`)
 
-`resource-access.ts` is one component used in three places: as the «Доступ» tab of a факультет, as
+`resource-access.ts` is one component used in four places: for one uploaded image (see
+[Pictures](#pictures-imagests-avatarts-profile-imagets-image-libraryts)), as the «Доступ» tab of a факультет, as
 the «Доступ» tab of a кафедра, and on the administration console, where a resource is named by type
 and id instead of being the page you are already on.
 
@@ -2740,7 +2773,8 @@ The panel shows:
   deliberately asymmetric: groups are few, so the whole list is offered; accounts are not, so a user
   is *found* — type at least two characters, press «Знайти», and `Query.searchUsers` answers with
   identity only. A picker preloaded with every account would be both a slow first paint and a
-  directory of the university handed to anyone who can delegate.
+  directory of the university handed to anyone who can delegate. Somebody who can delegate nothing but
+  an image of their own is answered only for a whole e-mail address, and the box says so.
 
 Success is reported as «Доступ надано» or «Рівень доступу оновлено», the second being what the
 mutation's `UPDATED` status means. Failures come back as named statuses and are shown in Ukrainian:
@@ -2782,6 +2816,8 @@ spec asked an administrator to be able to do, in one screen:
   name; only the types whose rows have no name still ask for an id. The same
   `ResourceAccessPanel` described above then opens on it. `GLOBAL` is the one scope with no page of
   its own, which is why this console keeps a way to name a resource by hand at all.
+- **Images** — everybody's uploads, and the clean-up of those used nowhere. An account's photo is changed
+  by pressing its avatar in the table of accounts.
 
 ### «Групи користувачів» (`UserGroupsPage` / `UserGroupPage`)
 

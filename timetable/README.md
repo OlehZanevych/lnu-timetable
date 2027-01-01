@@ -3,7 +3,8 @@
 A reactive **Spring Boot + GraphQL + R2DBC** service for university course timetabling at
 Ivan Franko National University of Lviv (LNU). It ships a small **config-driven framework**:
 you describe entities with annotations and declare GraphQL types/queries/mutations in a
-configuration class — **no controllers, services or repositories, and no `.gqls` files**.
+configuration class — **no controllers, services or repositories, and no `.gqls` files**. (The one
+exception is the bytes of an uploaded image: see [Images](#images).)
 The schema, optimized SQL handlers, and N+1-safe batched relation loading are all generated
 at startup.
 
@@ -81,7 +82,7 @@ between environments* rather than by subject:
 
 | File | Holds |
 |---|---|
-| `application.properties` | what is the same everywhere — the connection URL and pool sizing, the `spring.flyway.*` block (see [Migrations](#migrations-flyway)), GraphiQL, `app.security.jwt-ttl-minutes`, the `account-token` TTL and cooldown, the `spring.mail.*` SMTP block, `app.base-url`, and `spring.profiles.active=loc` |
+| `application.properties` | what is the same everywhere — the connection URL and pool sizing, the `spring.flyway.*` block (see [Migrations](#migrations-flyway)), GraphiQL, `app.security.jwt-ttl-minutes`, the `account-token` TTL and cooldown, the `app.media.*` block for [uploaded images](#images), the `spring.mail.*` SMTP block, `app.base-url`, and `spring.profiles.active=loc` |
 | `application-loc.properties` | what is not — `spring.r2dbc.username`/`password`, `app.security.jwt-secret`, the R2DBC SQL/param debug logging (which is how the N+1 query problem described below was originally spotted), `app.base-url` (the client's own port in development), and `app.apollo-sandbox.enabled` |
 
 Two values are in **neither** file, because they are credentials rather than configuration: the
@@ -146,7 +147,8 @@ that last inclusion is what decides what happens next. Flyway baselines a schema
 history table is *missing*, and after a reset it is present and populated: the dump carries the
 baseline row plus V1…V12, so **nothing re-baselines and no migration in the tree runs again**. That
 is the right outcome — the dump was taken after they ran, so their effects are already in the data —
-and it means only a migration added *since* the last dump runs on a reset. There is none today.
+and it means only a migration added *since* the last dump runs on a reset. Today that is V13, which
+finds everything it would create already there.
 (`schema.sql` says the same thing in its comment above `flyway_schema_history`; the two are meant to
 agree.)
 
@@ -166,7 +168,8 @@ backfill restricted to the rows that have no value yet, a `SET NOT NULL` that is
 that already has it, `CREATE TABLE IF NOT EXISTS`, and a `pg_constraint` test around the one `CHECK`
 it adds to an existing table, V11 by `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`,
 and V12 — which inserts rows rather than creating objects — by a `WHERE NOT EXISTS` on each of the
-two, so a replay adds neither a second group of the same name nor a second grant of the same scope.
+two, so a replay adds neither a second group of the same name nor a second grant of the same scope,
+and V13 by `IF NOT EXISTS`, `pg_type` guards, and `CREATE OR REPLACE` for its functions and triggers.
 
 ### `V1__delete_curriculum_items_on_elective_courses.sql`
 
@@ -472,6 +475,15 @@ belong to, or add one `BUILDING` grant at `EDIT` per корпус — `Room` han
 matrix into scope, which is data entry too, and still reaches neither the global properties nor the
 accounts.
 
+### `V13__images.sql`
+
+Adds `media_files`, `images` and `image_links` — see [Images](#images) for what each holds — with two
+enums, `image_entity_type` and `image_role`. No column is added to an existing table, but `faculties`,
+`lecturers`, `students` and `users` each gain an `AFTER DELETE` trigger, the first triggers in this
+schema. `image_links.entity_id` names a row in whichever of the four tables `entity_type` says, which no
+foreign key can express; the triggers are that foreign key, checking the row on insert and removing its
+links on delete, by a cascade included.
+
 ---
 
 ## Run
@@ -537,9 +549,10 @@ a reload or a pasted URL asks this service for something that was never on disk.
   they are matched before these patterns are consulted at all;
 - `produces = text/html` keeps it out of the way of anything negotiating for JSON.
 
-Those three are also the whole of the overlap question. `IndexController` is the only other
-annotated controller in the service and the two are mutually exclusive by construction, so nothing
-else in the application competes with these patterns for a path.
+Those three are also the whole of the overlap question. Of the other two annotated controllers,
+`IndexController` is mutually exclusive with this one by construction, and `MediaController` (see
+[Images](#images)) owns two literal paths under `/media/images`, one of them a `POST` and the other
+always ending in a dotted name.
 
 **Why the patterns are enumerated rather than one catch-all.** `PathPattern` accepts `/{*path}`,
 which would match every depth at once — but it captures the remainder whole, dots and all, so
@@ -607,6 +620,8 @@ Notable unique constraints (`schema.sql`): `buildings.name`, `faculties.abbrevia
 length at most once, so re-stating it is an update rather than a second row), `academic_groups.name`,
 `lecturers.email`, `building_travel_times(from_building_id, to_building_id)` (one figure per
 ordered pair; the pair was this table's primary key until V3 gave it a surrogate `id`),
+`media_files.sha256` (identical files are stored once),
+`image_links(entity_type, entity_id, role, image_id)`,
 `curriculum_items(course_id, degree_program_id, semester)`,
 `curriculum_item_hours(curriculum_item_id, hour_type)`, `course_tags(course_id, tag)`,
 `lecturer_workload_students(lecturer_workload_id, student_id)` (within one workload a student has
@@ -619,14 +634,16 @@ clock time twice), and `room_groups_unique_name` / `class_start_time_sets_unique
 unique within their scope via `COALESCE(faculty_id, 0)` (and `COALESCE(department_id, 0)`) so that
 a faculty and one of its departments can each keep a group called "Комп'ютерні класи".
 
-Seven of the *unique* indexes are **partial** — they carry a `WHERE`, so only the matching rows collide:
+Ten of the *unique* indexes are **partial** — they carry a `WHERE`, so only the matching rows collide:
 `class_start_time_sets_single_default` (`WHERE is_default`, which is how "at most one default in the
 whole table" is expressed — a plain `UNIQUE (is_default)` would wrongly allow just one *non*-default
 set as well), plus the `…_unique_single` / `…_unique_window` pair on each of the three
-timetable-constraint tables, described in [Scheduling constraints](#scheduling-constraints).
+timetable-constraint tables, described in [Scheduling constraints](#scheduling-constraints), the two
+that give a person one account (`users_unique_lecturer`, `users_unique_student`), and
+`image_links_one_profile` (`WHERE role = 'PROFILE'`: one profile image per entity, any number of others).
 
-(Five ordinary, non-unique indexes carry a `WHERE` too — the faculty/department scoping indexes on
-`room_groups` and `class_start_time_sets`, and the two grantee indexes on `permissions` — but there
+(Six ordinary, non-unique indexes carry a `WHERE` too — the faculty/department scoping indexes on
+`room_groups`, `abstract_rooms` and `class_start_time_sets`, and the two grantee indexes on `permissions` — but there
 the predicate only narrows what is stored, it does not change what collides.)
 
 > The house convention for "unique, treating NULL as a value" is `COALESCE(col, 0)` inside the
@@ -658,6 +675,8 @@ ordering significance beyond their values, because `ORDER BY` on an enum column 
 | `grantee_type` | `USER`, `GROUP` — which column of a `permissions` row is set |
 | `access_level` | `EDIT`, `FULL`, `MANAGE` — how much a grant permits. The clearest case of why these are enums: the service asks `level >= 'FULL'` in SQL and `held.allows(required)` in Java, and both mean the same thing only because declaration order is comparison order |
 | `account_token_purpose` | `REGISTRATION`, `PASSWORD_RESET` — what an e-mailed one-time link is for, and which column of an `account_tokens` row therefore names its subject |
+| `image_entity_type` | `FACULTY`, `LECTURER`, `STUDENT`, `USER` — which table `image_links.entity_id` points into, by the names `permissions.resource_type` uses |
+| `image_role` | `PROFILE`, `GALLERY` |
 | `study_form`, `degree`, `lecturer_position`, `room_kind`, `property_type` | see `schema.sql` |
 
 `hour_type` is declared "contact teaching, then the contact work around it, then the student's own
@@ -1108,6 +1127,7 @@ entity a "modify" grant cascades down from. The resulting graph:
 | `LecturerWorkloadStudent`, `LecturerWorkloadOnlineClass` | `LecturerWorkload` |
 | `TimetableEntry` | `LecturerWorkload`, `Room`† |
 | `BuildingTravelTime` | `Building` at *either* end (`from_building_id`, `to_building_id`) |
+| `Image` | *(nothing above it: `@PermissionOwner` — the account in `owner_id` holds `MANAGE`, see [Images](#images))* |
 | `Building`, `AcademicDegree` | *(nothing — both declare `@PermissionRoot`; only a `GLOBAL` grant reaches them, at `EDIT` to create or change one and `FULL` to delete it)* |
 
 `LecturerWorkload`'s rooms and room groups are deliberately **not** permission parents: being able
@@ -1127,10 +1147,17 @@ consequences: the first is a university-wide object, the second silently drops t
 every faculty's cascade until a deanery reports that they can no longer edit their own rows. Nothing
 fails, no test notices, and the symptom arrives as a denial weeks later. `@PermissionRoot` is the
 first of the two said out loud, and `EntityMetadataRegistry` now refuses to build metadata for a
-`@GraphQLEntity` that declares neither it nor a parent — so the question is answered at startup, by
+`@GraphQLEntity` that declares neither it, nor a parent, nor an owner (below) — so the question is answered at startup, by
 whoever adds the entity, and `SchemaBuildTest` reaches it without a database. Declaring *both* is
 refused just as loudly: a root has no owner and an entity with an owner inherits from it, so the two
 together describe nothing the cascade could act on.
+
+**`@PermissionOwner(column = …)` is the third answer**: the row belongs to a person, and the account
+named in that column holds `MANAGE` over it with no row in `permissions`. A column rather than a grant
+written on creation, because a grant per upload would pile up in `me.permissions`, would make everybody
+who has uploaded a photo somebody who «can delegate somewhere» — which is what opens the search over
+accounts — and could be re-levelled by a person the row was shared with. For revoking, the owner counts
+as standing above everybody it was shared with.
 
 `?` marks a `nullable = true` edge (the FK may be unset, in which case that path just doesn't
 apply). `†` marks an `authority = false` edge: it cascades like any other, but a mutation that
@@ -1151,12 +1178,12 @@ org.lnu.timetable.framework
 ├── annotation/    @GraphQLEntity, @Description, @Nullable, @PgEnum,
 │                  @OneToOne, @OneToMany, @ManyToOne, @ManyToMany,
 │                  @PermissionParent(s), @PermissionJoinParent(s),
-│                  @PermissionRoot — see below
+│                  @PermissionRoot, @PermissionOwner — see below
 ├── metadata/      EntityMetadataRegistry — scans @GraphQLEntity at startup,
 │                  builds EntityMetadata (fields, columns, types, relations,
 │                  resourceType, permissionParents, permissionJoinParents,
-│                  permissionRoot) and refuses an entity that declares no
-│                  permission edge and no root;
+│                  permissionRoot, ownerColumn) and refuses an entity that declares
+│                  no permission edge, no root and no owner;
 │                  PermissionTypeGraph — the same cascade at the level of
 │                  resource types, for the questions that name no row
 ├── config/        GraphQLSchemaConfig + DSL: SchemaDefinition, TypeDefinition,
@@ -1183,7 +1210,7 @@ org.lnu.timetable.mail       — MailService: the two e-mailed links, over SMTP
 ### The parts that cannot be generated (`HandWrittenApi`)
 
 Almost everything in this schema is reflective: an annotated POJO plus a few declarative lines
-produce a type, a connection, three mutations and the SQL behind them. Four areas are not, and
+produce a type, a connection, three mutations and the SQL behind them. Seven areas are not, and
 never could be.
 
 - **`GlobalProperty`** is a name/value store, not an entity keyed by an id.
@@ -1193,6 +1220,8 @@ never could be.
 - **Self-service registration and password recovery**, for both of those reasons at once.
 - **`accessModel`**, the permission cascade published by resource type, because it is metadata about
   the schema rather than a row in it — there is no table to select from and no id to key it by.
+- **[Group invitation links](#group-invitation-links)**, **the generator's input and output**, and
+  **uploaded [images](#images)**, each described in its own section.
 
 The first two are wired into `DynamicGraphQLSchemaBuilder` by hand, each with a parameter on
 `buildSchema` and a `buildXxxTypes()` / `addXxxQueryFields()` / `addXxxMutationFields()` /
@@ -1208,14 +1237,20 @@ public interface HandWrittenApi {
     default void addQueryFields(GraphQLObjectType.Builder queryBuilder) {}
     default void addMutationFields(GraphQLObjectType.Builder mutationBuilder) {}
     default void registerFetchers(GraphQLCodeRegistry.Builder codeRegistry) {}
+    default List<GraphQLFieldDefinition> fieldsOf(String typeName) { return List.of(); }
 }
 ```
+
+`fieldsOf` is for a field that belongs to one area on a type that belongs to another: it is asked about
+every type once all of them exist, and `Faculty.profileImage` is what it was added for. The generated
+fetchers skip a selected field they have no column for, and every row they return carries its `id`,
+which is all such a field has to start from.
 
 An implementation is an ordinary `@Component`. `DynamicGraphQlConfiguration` injects every one of
 them as `List<HandWrittenApi>` — the same way it already collects `List<GraphQLSchemaConfig>` — and
 the builder applies each at the point its own hardcoded areas are applied. A new hand-written area
 is a new bean and nothing else. Every method is defaulted, so an area that only adds queries does
-not have to say so four times.
+not have to mention the rest.
 
 Two things it deliberately withholds. `SchemaTypeRegistry` is **write-only** — `object`,
 `enumeration`, `input`, and no way to read what anything else declared — so two areas cannot come to
@@ -1224,7 +1259,7 @@ depend on the order they happen to be visited in. And nothing here routes throug
 `requestRegistration` is *none*, and inheriting the generic "must be signed in" would make both
 unreachable.
 
-`SelfServiceSchema`, `AccessModelSchema`, `GroupInvitationSchema` and `TimetableGenerationSchema` are
+`SelfServiceSchema`, `AccessModelSchema`, `GroupInvitationSchema`, `TimetableGenerationSchema` and `ImageSchema` are
 the implementations today, and the second is what the interface was for: `accessModel` arrived as a
 `@Component` and a constructor argument, with no parameter added to `buildSchema` and no edit to the
 framework at all. `GlobalProperty` and the auth surface were left where they are: moving working code
@@ -1233,7 +1268,7 @@ added next, not in what is already correct.
 
 #### `TimetableGenerationSchema` — the whole problem in one request, and the answer back
 
-The fourth area, and the one that most clearly could not have been generated. Two fields:
+The area that most clearly could not have been generated. Two fields:
 
 | | |
 |---|---|
@@ -1444,8 +1479,9 @@ faculty" instead of widening to every group in the university.
 
 ### Where each entity is declared
 
-The four `*SchemaConfig` classes are the whole API surface — 32 entities, one `configure<Entity>`
-method each, split by subject area:
+The four `*SchemaConfig` classes are the whole generated API surface — 32 entities, one `configure<Entity>`
+method each, split by subject area. (`Image` is a thirty-third `@GraphQLEntity` and in none of them: it is
+declared so that `IMAGE` is a resource type, and its API is [written by hand](#images).)
 
 | Config class | Entities declared |
 |---|---|
@@ -1684,20 +1720,21 @@ the classification because it never states one.
 
 ### The security package
 
-`org.lnu.timetable.security` is twenty-four classes, and it is worth knowing which of them decides what:
+`org.lnu.timetable.security` is twenty-five classes, and it is worth knowing which of them decides what:
 
 | Class | Role |
 |---|---|
 | `AuthenticationGraphQlInterceptor` | reads `Authorization: Bearer <jwt>` on every request, resolves it to a `Principal` and puts it — together with the request's `PermissionEvaluator` — on the GraphQL context. An absent header leaves the request anonymous rather than failing it, which is what keeps `login` reachable through the same endpoint; a token that *was* presented and cannot be honoured also runs anonymously, but adds the `X-Auth-Error` header and an `UNAUTHENTICATED` error entry saying so |
+| `TokenAuthenticator` | who an `Authorization` header belongs to, or why nobody. Shared by the interceptor above and by `MediaController`, which receives uploads outside GraphQL |
 | `AuthFailure` | enum — the three reasons a presented token resolves to nobody (`TOKEN_EXPIRED`, `INVALID_TOKEN`, `ACCOUNT_DISABLED`), each with the Ukrainian text carried on the error entry |
-| `AuthExceptionResolver` | maps `GraphQlAuthException` to a real GraphQL error with `extensions.code`, instead of the `INTERNAL_ERROR` mask Spring applies to anything no resolver claims |
+| `AuthExceptionResolver` | maps `GraphQlAuthException` to a real GraphQL error with `extensions.code`, instead of the `INTERNAL_ERROR` mask Spring applies to anything no resolver claims. Both the resolver and the mask exist only because `DynamicGraphQlConfiguration` installs Spring's exception handler on the `GraphQL` it builds by hand; for a while it did not, and every refusal arrived without a code |
 | `JwtService` | issues and parses the HS256 tokens, which carry only the user id; `parse` returns a `TokenResult` that distinguishes expiry from every other failure |
 | `Principal` | record — id, email, first/last name, `mustChangePassword`, and the person link (`lecturerId`/`studentId`), resolved fresh per request like everything else here |
 | `AuthorizingDataFetcherProvider` | wraps `DynamicDataFetchers` and is what the schema builder actually receives; enforces "signed in" on every generated field, `EDIT` on every `create`/`update` and `FULL` on every `delete`, and — through `authenticated()` / `globalSettingMutation()` — the same two rules on the hand-rolled `GlobalProperty` fields. For a write that moves a row between scopes it applies the three checks of [Authorizing a write](#authorizing-a-write) rather than one, and returns a different refusal for each so that a caller who *can* edit the row is not told they cannot |
 | `AccessLevel` | the three ordered levels — `EDIT` < `FULL` < `MANAGE` — mirroring the `access_level` PostgreSQL enum |
 | `PermissionService` | the factory for a request's `PermissionEvaluator` |
 | `PermissionEvaluator` | the decision point, one per request: grants loaded once, ancestry walked set-at-a-time, results memoised. Deliberately not thread-safe — GraphQL resolves fields concurrently, and the memo is only sound because a request's fields share one instance rather than racing several |
-| `PermissionGraphRepository` | the set-at-a-time reads the evaluator walks the graph with — `fetchForeignKeys`, `fetchJoinParents`, `fetchLabel`. These no longer swallow database errors: a failed read used to look like "no ancestors", i.e. a silent denial, and now propagates |
+| `PermissionGraphRepository` | the set-at-a-time reads the evaluator walks the graph with — `fetchForeignKeys`, `fetchJoinParents`, `fetchOwnedBy` (for [`@PermissionOwner`](#permission-cascade-annotations-on-domain-entities)), `fetchLabel`. These no longer swallow database errors: a failed read used to look like "no ancestors", i.e. a silent denial, and now propagates |
 | `ResourceRef` | record — one `(resourceType, resourceId)` node of that ancestry, plus the synthetic `GLOBAL` root that university-wide grants name. Making `GLOBAL` a node of the same shape, rather than a magic string spliced into each grant query, is what removes the special case from every lookup |
 | `PermissionRepository` | everything else the auth tables need: users, groups, memberships, grants — including `grantsOfGroup`, the one read `GroupAdminPolicy` decides on |
 | `GroupAdminPolicy` | the one rule for who may administer a group — an administrator, or `MANAGE` over **every** resource that group holds a grant on. Shared by the membership mutations and the invitation links, because putting an account into a group and minting a link into it are the same act through different doors. See [Group invitation links](#group-invitation-links) |
@@ -2078,7 +2115,7 @@ disagree by a millisecond.
 | Field | Kind | Notes |
 |---|---|---|
 | `login(email, password)` | mutation | returns a JWT + whether the account must change its password |
-| `me` | query | the signed-in `CurrentUser` (profile, `isAdmin` — which is exactly `GLOBAL` at `MANAGE` — `lecturerId`/`studentId`, groups, and every effective grant with its `level`), or `null`. Also `globalLevel` and `creatableResourceTypes` — see below |
+| `me` | query | the signed-in `CurrentUser` (profile, `isAdmin` — which is exactly `GLOBAL` at `MANAGE` — `lecturerId`/`studentId`, groups, and every effective grant with its `level`), or `null`. An image the account owns is not among the grants: see [Images](#images). Also `globalLevel` and `creatableResourceTypes` — see below |
 | `changePassword(currentPassword, newPassword)` | mutation | minimum 8 characters; clears `mustChangePassword` |
 | `createUser(email, firstName, lastName, temporaryPassword, lecturerId?, studentId?)` | mutation | **admin-only**; the created account must change its password on first login. The two optional ids link it to a person straight away — at most one of them, or `BOTH_LINKS_SET` |
 | `setUserLink(userId, lecturerId?, studentId?)` | mutation | **admin-only**; says which lecturer or student an account belongs to. Both omitted clears the link; both given fails `BOTH_LINKS_SET`; a person another account already claims fails `ALREADY_LINKED`; an id naming nobody fails `INVALID_LINK` |
@@ -2103,7 +2140,7 @@ disagree by a millisecond.
 | `registrationLink(token)` / `passwordResetLink(token)` | query | **unauthenticated**. Inspects a link without spending it: `AccountLinkCheck { isValid, status, email, firstName, lastName, role }`, `status` being `VALID`, `NOT_FOUND`, `EXPIRED` (past its thirty minutes, or replaced by a newer link), `USED` or `UNAVAILABLE` (the link is good, but the account has since been deactivated or came into being some other way). What lets the page say «термін дії посилання минув» on arrival rather than after a password has been typed, and what keeps a form that cannot succeed off the screen |
 | `completeRegistration(token, password)` | mutation | **unauthenticated**. Creates the account, links it to the person the link named, and returns a JWT. Refusals: `INVALID_TOKEN`, `EXPIRED_TOKEN`, `USED_TOKEN`, `WEAK_PASSWORD` (under 8 characters, or over the 72 bytes BCrypt hashes), `ALREADY_REGISTERED`, `PERSON_ALREADY_LINKED` |
 | `resetPassword(token, password)` | mutation | **unauthenticated**. Sets the new password, clears `must_change_password`, returns a JWT. Refusals: the same minus the last two, plus `ACCOUNT_DISABLED` |
-| `searchUsers(query, limit)` | query | finds active accounts by e-mail or name (either order), case-insensitive substring, for the grantee picker. Needs `MANAGE` somewhere — university-wide or on any one resource — and returns identity only, never the person link. A query under two characters returns `[]` rather than an error; `limit` defaults to 20 and is clamped to 1..50. The full `users` listing stays admin-only: a deanery needs to find the person they are handing a кафедра to, not to enumerate the university's staff |
+| `searchUsers(query, limit)` | query | finds active accounts by e-mail or name (either order), case-insensitive substring, for the grantee picker. With `MANAGE` somewhere — university-wide or on any one resource — it searches by part of a name or address; without it, only a whole e-mail address is answered, so that the owner of an image can share it without being handed a directory. Returns identity only, never the person link. A query under two characters returns `[]` rather than an error; `limit` defaults to 20 and is clamped to 1..50. The full `users` listing stays admin-only: a deanery needs to find the person they are handing a кафедра to, not to enumerate the university's staff |
 
 Two GraphQL types carry the model: the enum `AccessLevel { EDIT, FULL, MANAGE }` — an enum rather
 than a string so a client cannot invent a fourth value and so introspection carries what each one
@@ -2229,11 +2266,104 @@ schema and the queries you send are unchanged; only the number of SQL round trip
 
 ---
 
+## Images
+
+A faculty has an emblem; a lecturer, a student and a user account have a photo. All four are
+`profileImage: Image` on the type — `CurrentUser` too — and everything behind that field is
+`org.lnu.timetable.media`.
+
+### Three tables
+
+| Table | One row is | Why it is separate |
+|---|---|---|
+| `media_files` | one distinct file on disk, unique by the SHA-256 of its stored bytes | the same picture uploaded twice is stored once |
+| `images` | one person's upload of it: `owner_id`, `original_name`, `created_at` | two people who upload the same picture each own theirs, and deleting one leaves the other |
+| `image_links` | «this entity shows this image»: `entity_type`, `entity_id`, `role`, `position` | «unused» becomes a question with an exact answer, and one image may be shown in several places |
+
+Moodle stores files by content hash under file records in the same way, and Rails' Active Storage
+separates blobs from attachments. `role` is `PROFILE` — at most one per entity, by a partial unique
+index — or `GALLERY`, any number in order; the API writes both and the client uses only the first.
+
+**Giving another entity pictures** takes a value in `image_entity_type`, a branch in
+`check_image_link_entity()` and a trigger on its table, in a migration; and a constant in
+`ImageEntityType`. `profileImage` appears on its type by itself.
+
+### Uploading
+
+`POST /media/images`, `multipart/form-data`, one part named `file`, with the usual `Authorization`
+header. Any signed-in account may. `201` answers `{ id, url, originalName, contentType, width, height,
+sizeBytes }`; the id then goes to `linkImage`. Two steps rather than one because GraphQL carries JSON: a
+file inside it is either base64, a third larger and in memory whole, or the unofficial multipart
+extension, which Apollo itself now advises against.
+
+| Status | `errorStatus` | |
+|---|---|---|
+| 400 | `NO_FILE` | no such part, or an empty file |
+| 401 | `UNAUTHENTICATED` | with `X-Auth-Error` when a token was presented. Answered without reading the body, so a client in the middle of sending a large file may see the connection close instead |
+| 413 | `FILE_TOO_LARGE` | over `app.media.max-upload-size` |
+| 415 | `UNSUPPORTED_FORMAT` | judged by content, never by name. JPEG, PNG and GIF are read; SVG is refused because it can carry scripts, WebP, HEIC and CMYK JPEG because the JDK cannot read them correctly — the client converts those itself and sends them again |
+| 422 | `TOO_MANY_PIXELS`, `CORRUPTED_IMAGE` | the first from the header alone, before anything is decoded |
+| 429 | `TOO_MANY_UNUSED_IMAGES` | the account has `max-unused-images-per-user` linked to nothing |
+| 503 | `BUSY` | every processing slot taken, and the queue full |
+
+### What is kept (`ImageOptimizer`)
+
+One file at full size plus smaller copies, and no original. The image is turned upright by its EXIF
+orientation, converted to sRGB, stripped of all metadata — a phone photo says where it was taken — and,
+above `app.media.max-megapixels`, scaled down to it. A photograph becomes a progressive JPEG; anything
+with transparency stays PNG, and so does flat artwork when PNG is no larger. A JPEG that is already
+compact is not compressed a second time: unless that saves a tenth, its own compressed data is kept and
+only the metadata dropped. That is what makes storing by hash work, since a file downloaded from here
+and uploaded again comes out byte for byte the same.
+
+It is all the JDK's own ImageIO. libvips would be faster and would write WebP or AVIF, a quarter to a
+half smaller; it is also a native library to install on a server that today needs a JRE and nothing
+else. `ImageOptimizer` is the one class that choice lives in.
+
+An upload is recognised before it is decoded when its own hash is one already stored, or one a stored
+file was made from (`source_sha256`); otherwise after, by the hash of the result.
+
+### Where the files are, and how they are served
+
+Under `app.media.storage-path` — `media` in the directory the service is started from, git-ignored, unless
+a deployment says otherwise — as `images/08/13/<sha256>/full.jpg` and `…/192.jpg`. `MediaStorage` is
+the interface an object store would implement.
+
+`Image.url(size:)` picks the smallest copy that covers `size` and answers a **signed, temporary
+address**. An `<img>` cannot send a token, so the address has to carry the permission; being signed and
+short-lived is what keeps a student's portrait from being public for good once its address is pasted
+somewhere. The expiry is rounded to half of `app.media.url-ttl`, so the address stays the same for hours
+and is served `private, immutable`. The key is derived from `app.security.jwt-secret`: changing that
+invalidates every address as well as every session.
+
+### GraphQL
+
+| Field | Notes |
+|---|---|
+| `image(id)` | null when it does not exist, or is linked to nothing and the caller has no access to it. A linked image is readable by any signed-in caller, like everything else here |
+| `images(scope, unused, olderThanMinutes, limit, offset)` | `MINE` (the default): owned or shared. `ALL` is **admin-only**. The filters are the clean-up's own, so this says what it would delete |
+| `entityImages(entityType, entityId, role?)` | every link of one entity |
+| `linkImage(imageId, entityType, entityId, role)` | needs `EDIT` on the image *and* on the entity; an account's picture is its owner's or an administrator's. In `PROFILE` it replaces the current one, which stays uploaded |
+| `unlinkImage(…)` | needs `EDIT` on the entity only: whoever edits a faculty may take down a picture they did not upload |
+| `deleteImage(id)` | needs `FULL` on the image; `IN_USE` while anything links to it |
+| `deleteUnusedImages(olderThanMinutes?)` | **admin-only**. Deletes every image linked to nothing, and each file no image is left over. `olderThanMinutes: 180` spares the last three hours; **omitted, nothing is spared**, including an image somebody uploaded a second ago and is about to link |
+
+Sharing an image is ordinary [delegation](#delegation-and-who-can-take-access-away) —
+`grantPermission(resourceType: "IMAGE", …)` — since its uploader holds `MANAGE` over it through
+`@PermissionOwner`.
+
+Files are written and deleted inside the transaction that holds the lock on their `media_files` row, so
+an upload reusing a file and a clean-up removing it cannot pass each other; `ImageService` explains the
+order, and `ImageRepository` why every delete is a lock followed by a second statement.
+
+---
+
 ## Adding a new entity (the whole workflow)
 
 1. Create the annotated POJO in `org.lnu.timetable.domain`, and say who owns it: a
    `@PermissionParent`/`@PermissionJoinParent` for each way a grant should cascade into it, or
-   `@PermissionRoot` if it genuinely belongs to the university rather than to anything. Where such
+   `@PermissionRoot` if it genuinely belongs to the university rather than to anything, or
+   `@PermissionOwner` if it belongs to the account that made it. Where such
    an edge points at a *shared resource* the row merely uses rather than an owner it belongs to,
    add `authority = false` — the default treats it as ownership, which is the safe way round but
    will refuse writes that ought to be ordinary. This is not
@@ -2268,6 +2398,8 @@ timetable/
 │   │                 class session has no table (see TimetableGenerationSchema above)
 │   ├── security/     JWT + AccessLevel/PermissionEvaluator, and the one-time links behind
 │   │                 self-service registration (see Authentication & authorization)
+│   ├── media/        uploaded images: the HTTP endpoint the bytes go through, the optimiser,
+│   │                 the storage, and their GraphQL surface (see Images above)
 │   ├── mail/         MailService — those links, over SMTP; the only place this service
 │   │                 sends mail from
 │   ├── controller/   IndexController redirects / to Apollo Sandbox; FrontendController
@@ -2290,6 +2422,8 @@ timetable/
 ├── src/test/java/…/SchemaBuildTest.java   assembles the whole GraphQL schema and
 │                                          asserts on the printed SDL — the fastest
 │                                          check that a schema-config change is valid
+├── src/test/java/…/media/                 what the image optimiser keeps and refuses, and what a
+│                                          signed image address does not allow
 ├── src/test/java/…/framework/runtime/IntegrityStatusTest.java   which SQLSTATE answers with
 │                                          which errorStatus
 └── scripts/
@@ -2384,6 +2518,11 @@ setup](#database-setup).
   on the host. Collation is part of the column definition, so an existing database does not pick
   it up until it is rebuilt (or each column is `ALTER`ed); until then, Cyrillic still sorts by
   byte value. See [Text collation](#text-collation).
+- **A crash at the wrong moment can leave an image file no row knows of.** The file is written before the
+  commit, so a process killed between the two leaves it behind. It costs disk space only, and the next
+  upload of the same picture adopts it; nothing looks for such files.
+- **`renumber_ids.sh` does not follow `permissions.resource_id` or `image_links.entity_id`**, which are not
+  foreign keys. Do not run it on a database with grants or pictures of its own.
 - The entity framework hardcodes a `Long id` primary key for every entity (`EntityMetadataRegistry`,
   the GraphQL `id: ID!` field, `R2dbcQueryEngine.selectOne`/`insert`/`update`/`delete`). The one
   table that doesn't fit — `global_properties`, keyed by `name` — is handled by a fully hand-rolled

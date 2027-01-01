@@ -115,6 +115,10 @@ public class AuthDataFetchers {
      * holding MANAGE on their факультет could grant access but had no way to look up the person
      * they were granting it to, which is what kept delegation an administrator's job in practice.
      * Identity only: no person link, no flags, no password material.
+     * <p>
+     * Anybody else gets an answer only to an exact e-mail address. They have something to share too —
+     * an image they uploaded is theirs to delegate — and whoever knows the address already knows who
+     * they mean, so this finds one person without offering a directory to browse.
      */
     public DataFetcher<?> searchUsers() {
         return env -> requirePrincipal(env).flatMap(principal -> {
@@ -127,7 +131,8 @@ public class AuthDataFetchers {
             return evaluatorOf(env, principal).canDelegateSomewhere()
                 .flatMap(allowed -> allowed
                     ? permissionRepo.searchUsers(query.trim(), limit).map(this::identityOnly).collectList()
-                    : Mono.error(new GraphQlAuthException("You need MANAGE access somewhere to look up users.")));
+                    : permissionRepo.findUserByEmail(query.trim()).filter(PermissionRepository.UserRow::active)
+                        .map(this::identityOnly).flux().collectList());
         }).toFuture();
     }
 
@@ -584,6 +589,7 @@ public class AuthDataFetchers {
             String labelField = md.fields().containsKey("name") ? "name"
                 : md.fields().containsKey("firstName") ? "firstName"
                 : md.fields().containsKey("number") ? "number"
+                : md.fields().containsKey("originalName") ? "originalName"
                 : null;
             String labelColumn = labelField == null ? null : md.getField(labelField).columnName();
             if (labelColumn == null) {

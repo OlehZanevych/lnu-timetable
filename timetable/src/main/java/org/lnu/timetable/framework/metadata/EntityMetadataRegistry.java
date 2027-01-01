@@ -153,20 +153,23 @@ public class EntityMetadataRegistry {
         // longer edit their own rows. Saying which one it is costs one annotation and is checked now,
         // at startup, rather than discovered later from a denial.
         boolean permissionRoot = entityClass.isAnnotationPresent(PermissionRoot.class);
-        if (permissionRoot && !(permissionParents.isEmpty() && permissionJoinParents.isEmpty())) {
+        String ownerColumn = entityClass.isAnnotationPresent(PermissionOwner.class)
+            ? entityClass.getAnnotation(PermissionOwner.class).column() : null;
+        boolean owned = ownerColumn != null || !permissionParents.isEmpty() || !permissionJoinParents.isEmpty();
+        if (permissionRoot && owned) {
             throw new IllegalStateException(entityClass.getSimpleName()
-                + " is annotated @PermissionRoot but also declares a permission parent. It is one or the other:"
+                + " is annotated @PermissionRoot but also declares a permission parent or owner. It is one or the other:"
                 + " a root has no owner, and an entity with an owner inherits from it.");
         }
-        if (!permissionRoot && permissionParents.isEmpty() && permissionJoinParents.isEmpty()) {
+        if (!permissionRoot && !owned) {
             throw new IllegalStateException(entityClass.getSimpleName()
-                + " declares no @PermissionParent and no @PermissionJoinParent, so no grant except GLOBAL can"
+                + " declares no @PermissionParent, no @PermissionJoinParent and no @PermissionOwner, so no grant except GLOBAL can"
                 + " ever reach it. If that is intended, say so with @PermissionRoot; if it is not, declare the"
                 + " ancestor it hangs off.");
         }
 
         return new EntityMetadata(entityClass, tableName, keyColumn, fields, selectableColumns, relations,
-            resourceType, permissionParents, permissionJoinParents, permissionRoot);
+            resourceType, permissionParents, permissionJoinParents, permissionRoot, ownerColumn);
     }
 
     private Class<?> getCollectionGenericType(Field field) {

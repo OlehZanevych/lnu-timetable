@@ -5,6 +5,7 @@
   @if (l?.department) {
     <a [routerLink]="['/department', l!.department!.id]" class="back-link">&#x2190; {{ l!.department!.name }}</a>
   }
+  @if (l?.profileImage) { <app-avatar [image]="l!.profileImage" [name]="fullName()" [size]="56" /> }
   <div class="faculty-header-title">
     <div>
       <h2>{{ fullName() || '&#x2026;' }}</h2>
@@ -73,6 +74,10 @@
 
         @if (l) {
           <div class="card info-card">
+            @if (l.profileImage || canModifyLecturer()) {
+              <app-profile-image entityType="LECTURER" [entityId]="lecturerId" [image]="l.profileImage"
+                                 [name]="fullName()" [canEdit]="canModifyLecturer()" (changed)="load()" />
+            }
             <table class="info-table">
               <tbody>
                 <tr><th>Прізвище, ім&rsquo;я, по батькові</th><td>{{ fullName() }}</td></tr>

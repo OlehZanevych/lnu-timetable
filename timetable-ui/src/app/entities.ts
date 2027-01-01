@@ -1,5 +1,7 @@
 /** Client-side metadata mirroring the backend's config-driven GraphQL schema. */
 
+import type { ImageEntityType } from './images';
+
 export interface FieldMeta {
   name: string;            // scalar field name, or FK input field (e.g. "facultyId") for refs
   label: string;
@@ -59,6 +61,8 @@ export interface EntityMeta {
    * rather than only by typing a URL.
    */
   detailRoute?: string;
+  /** Set for the entities that have a picture: a column of them in the table, and its editor on the form. */
+  image?: ImageEntityType;
 }
 
 const ref = (name: string, label: string, ref: string, relation: string, refLabel: string, required = false): FieldMeta =>
@@ -259,7 +263,7 @@ export const ENTITIES: EntityMeta[] = [
   {
     name: 'Faculty', label: 'Факультети', one: 'Факультет',
     deleteWarning: 'Разом із факультетом зникнуть його кафедри, викладачі, дисципліни, освітні програми, групи та розклад.',
-    single: 'faculty', namespace: 'faculties', list: 'facultyConnection', detailRoute: 'faculty',
+    single: 'faculty', namespace: 'faculties', list: 'facultyConnection', detailRoute: 'faculty', image: 'FACULTY',
     fields: [
       { name: 'name', label: 'Назва', type: 'text', required: true },
       { name: 'abbreviation', label: 'Абревіатура', type: 'text' },
@@ -327,7 +331,7 @@ export const ENTITIES: EntityMeta[] = [
   {
     name: 'Lecturer', label: 'Викладачі', one: 'Викладач',
     deleteWarning: 'Викладача буде вилучено з усіх навантажень, а його обмеження й побажання — видалено.',
-    single: 'lecturer', namespace: 'lecturers', list: 'lecturerConnection', filterParam: 'departmentId', detailRoute: 'lecturer',
+    single: 'lecturer', namespace: 'lecturers', list: 'lecturerConnection', filterParam: 'departmentId', detailRoute: 'lecturer', image: 'LECTURER',
     fields: [
       { name: 'lastName', label: 'Прізвище', type: 'text', required: true },
       { name: 'firstName', label: "Ім'я", type: 'text', required: true },
@@ -342,7 +346,7 @@ export const ENTITIES: EntityMeta[] = [
   {
     name: 'Student', label: 'Студенти', one: 'Студент',
     deleteWarning: 'Студента буде вилучено зі списків індивідуальної роботи викладачів.',
-    single: 'student', namespace: 'students', list: 'studentConnection', filterParam: 'academicGroupId',
+    single: 'student', namespace: 'students', list: 'studentConnection', filterParam: 'academicGroupId', image: 'STUDENT',
     fields: [
       // Surname first, matching how students are listed on paper (and how studentConnection
       // already sorts them). Field order here drives both the table columns and the form.

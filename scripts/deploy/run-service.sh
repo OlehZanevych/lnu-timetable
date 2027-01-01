@@ -17,6 +17,7 @@
 #   SERVER_PORT   port to listen on (default 80)
 #   JAVA_HOME     a JRE/JDK 25 install; otherwise "java" from PATH is used
 #   JAVA_OPTS     extra JVM options, e.g. "-Xmx1g"
+#   APP_MEDIA_STORAGEPATH   where uploaded images are kept (default /var/lib/lnu-timetable/media)
 #
 # The credentials are NOT set here. systemd supplies them from /etc/lnu-timetable/service.env as
 # SPRING_R2DBC_USERNAME, SPRING_R2DBC_PASSWORD, APP_SECURITY_JWTSECRET and — when outgoing mail has
@@ -38,7 +39,7 @@ REQUIRED_JAVA=25
 
 for arg in "$@"; do
     case "$arg" in
-        -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     esac
 done
 
@@ -82,6 +83,10 @@ JVM_ARGS=()
 if [[ -n "${JAVA_OPTS:-}" ]]; then
     read -r -a JVM_ARGS <<< "$JAVA_OPTS"
 fi
+
+# Uploaded images are data, so they live with the machine's data and not in this checkout, which a
+# clean-up or a fresh clone would take them with. Set it in /etc/lnu-timetable/service.env to move it.
+export APP_MEDIA_STORAGEPATH="${APP_MEDIA_STORAGEPATH:-/var/lib/lnu-timetable/media}"
 
 exec "$JAVA_BIN" "${JVM_ARGS[@]}" -jar "$JAR" \
     --spring.profiles.active= \

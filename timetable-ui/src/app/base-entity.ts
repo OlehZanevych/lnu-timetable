@@ -344,14 +344,18 @@ export abstract class BaseEntity implements OnInit, OnChanges {
     return this.meta.fields.filter((f) => f.type === 'tags');
   }
 
-  private selection(): string {
+  /** Device pixels: twice the 32 the table draws, and enough for the 96 of the form on most screens. */
+  private static readonly IMAGE_SIZE = 192;
+
+  private selection(v: GqlVars): string {
     const scalars = this.meta.fields
       .filter((f) => f.type !== 'ref' && f.type !== 'enum' && f.type !== 'multiref' && f.type !== 'tags')
       .map((f) => f.name);
     const enums = this.meta.fields.filter((f) => f.type === 'enum').map((f) => f.name);
     const relations = this.refFields().map((f) => `${f.relation} { id ${f.refLabel} }`);
     const tagRelations = this.tagFields().map((f) => `${f.relation} { id ${f.tagField} }`);
-    return ['id', ...scalars, ...enums, ...relations, ...tagRelations].join(' ');
+    const image = this.meta.image ? [`profileImage { id url(size: ${v.ref('size', 'Int', BaseEntity.IMAGE_SIZE)}) }`] : [];
+    return ['id', ...scalars, ...enums, ...relations, ...tagRelations, ...image].join(' ');
   }
 
   load() {
@@ -359,7 +363,8 @@ export abstract class BaseEntity implements OnInit, OnChanges {
     const v = new GqlVars();
     const paging = `${v.arg('limit', 'Int!', ROW_LIMIT)}, ${v.arg('offset', 'Int!', 0)}`;
     const filter = this.filterClause(v);
-    const q = `${v.declaration()}{ ${m.namespace} { ${m.list}(${paging}${filter}) { nodes { ${this.selection()} } } } }`;
+    const selection = this.selection(v);
+    const q = `${v.declaration()}{ ${m.namespace} { ${m.list}(${paging}${filter}) { nodes { ${selection} } } } }`;
     this.gql.request(q, v.values).subscribe({
       next: (d: any) => {
         const nodes = d[m.namespace][m.list].nodes;
@@ -465,6 +470,12 @@ export abstract class BaseEntity implements OnInit, OnChanges {
     if (f.type === 'boolean') return row[f.name] ? 'Так' : '';
     return row[f.name] ?? '—';
   }
+
+  /** What the picture's place says when there is none: a faculty's abbreviation, a person's initials. */
+  imageName(row: any): string { return row.abbreviation || this.rowName(row); }
+
+  /** The row being edited, as last loaded — so that a picture changed on the form shows there at once. */
+  editingRow = computed(() => this.rows().find((row) => row.id === this.editingId()) ?? null);
 
   openCreate() {
     this.reset();
@@ -592,7 +603,7 @@ export abstract class BaseEntity implements OnInit, OnChanges {
   }
 
   /** «Іваненко Іван Іванович», «301 — Комп’ютерний клас», or simply the name — what to call a row. */
-  private rowName(row: any): string {
+  rowName(row: any): string {
     if (row.lastName) return [row.lastName, row.firstName, row.middleName].filter(Boolean).join(' ');
     if (row.number) return [row.number, row.name].filter(Boolean).join(' — ');
     return row.name ?? this.meta.fields.map((f) => this.display(row, f)).filter((v) => v !== '' && v !== '—').join(', ');

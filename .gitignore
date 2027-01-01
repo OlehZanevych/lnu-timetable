@@ -7,3 +7,6 @@ _to_delete/
 # Deployment state on a host running scripts/deploy/install-service.sh: the deployed jar, the
 # previous one kept for rollback, the update job's log and its lock file. Runtime, not source.
 run/
+
+# Uploaded images, when the jar is started from here (app.media.storage-path).
+/media/

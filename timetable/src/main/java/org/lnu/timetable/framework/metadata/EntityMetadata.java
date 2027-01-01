@@ -31,10 +31,12 @@ public record EntityMetadata(
     List<PermissionJoinParentEdge> permissionJoinParents,
     /**
      * Declared {@code @PermissionRoot}: this entity has no owner, so only a {@code GLOBAL} grant
-     * reaches it. An entity declaring neither this nor a parent edge fails startup — see
+     * reaches it. An entity declaring neither this, a parent edge nor an owner fails startup — see
      * {@link EntityMetadataRegistry}.
      */
-    boolean permissionRoot
+    boolean permissionRoot,
+    /** The column declared {@code @PermissionOwner}, naming the account the row belongs to; else null. */
+    String ownerColumn
 ) {
     public EntityFieldMetadata getField(String name) {
         return fields.get(name);

@@ -8,11 +8,13 @@ import { DeptFacultySelect } from './dept-faculty-select';
 import { TimeSelect } from './time-select';
 import { NoAccessCard } from './access-gate';
 import { WhenVisible } from './when-visible';
+import { Avatar } from './avatar';
+import { ProfileImageEditor } from './profile-image';
 import { ENTITIES, EntityMeta } from './entities';
 
 // RouterLink is here for the «Відкрити →» link entity-page.html renders for entities
 // that declare a `detailRoute`.
-const IMPORTS = [FormsModule, RouterLink, SearchSelect, MultiSelect, DeptFacultySelect, TimeSelect, NoAccessCard, WhenVisible];
+const IMPORTS = [FormsModule, RouterLink, SearchSelect, MultiSelect, DeptFacultySelect, TimeSelect, NoAccessCard, WhenVisible, Avatar, ProfileImageEditor];
 const meta = (name: string): EntityMeta => ENTITIES.find((e) => e.name === name)!;
 const TPL = './entity-page.html';
 

@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GraphqlService } from './graphql.service';
@@ -7,6 +7,10 @@ import { ENTITIES } from './entities';
 import { toResourceType } from './resource-type';
 import { Option, SearchSelect } from './search-select';
 import { ResourceAccessPanel } from './resource-access';
+import { Avatar } from './avatar';
+import { ImageLibrary } from './image-library';
+import { ImageRef } from './images';
+import { ProfileImageEditor } from './profile-image';
 import { compareUk } from './sort';
 import { ConfirmService } from './confirm-dialog';
 import { mutationError } from './wording';
@@ -21,6 +25,7 @@ interface AdminUser {
   /** `users.lecturer_id` / `users.student_id` — at most one is ever set (see `schema.sql`). */
   lecturerId: string | null;
   studentId: string | null;
+  profileImage: ImageRef | null;
 }
 
 /** Which kind of person an account is being pointed at, in the two link forms. */
@@ -40,7 +45,7 @@ interface AdminGroup {
 @Component({
   selector: 'app-admin-page',
   standalone: true,
-  imports: [FormsModule, RouterLink, SearchSelect, ResourceAccessPanel],
+  imports: [FormsModule, RouterLink, SearchSelect, ResourceAccessPanel, Avatar, ProfileImageEditor, ImageLibrary],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './admin-page.html'
 })
@@ -86,6 +91,11 @@ export class AdminPage implements OnInit {
   }
 
   users = signal<AdminUser[]>([]);
+
+  /** Whose photo is being changed; looked up in `users`, so that the dialog shows what was just set. */
+  private photoUserId = signal<string | null>(null);
+  photoUser = computed(() => this.users().find((u) => u.id === this.photoUserId()) ?? null);
+  openPhoto(u: AdminUser | null) { this.photoUserId.set(u?.id ?? null); }
   groups = signal<AdminGroup[]>([]);
   error = signal('');
 
@@ -254,8 +264,9 @@ export class AdminPage implements OnInit {
   }
 
   private loadUsers() {
-    const q = `{ users { id email firstName lastName mustChangePassword isActive lecturerId studentId } }`;
-    this.gql.request<{ users: AdminUser[] }>(q).subscribe({
+    const q = `query($size: Int) { users { id email firstName lastName mustChangePassword isActive lecturerId studentId
+      profileImage { id url(size: $size) } } }`;
+    this.gql.request<{ users: AdminUser[] }>(q, { size: 192 }).subscribe({
       next: (d) => this.users.set(d.users),
       error: (e) => this.error.set(e.message)
     });
