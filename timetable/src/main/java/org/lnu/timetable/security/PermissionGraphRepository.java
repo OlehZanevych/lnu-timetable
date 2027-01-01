@@ -80,6 +80,18 @@ public class PermissionGraphRepository {
             .all();
     }
 
+    /** Which of {@code ids} name {@code userId} in their owner column (see {@code @PermissionOwner}). */
+    public Flux<Long> fetchOwnedBy(String table, String keyColumn, String ownerColumn, Long userId,
+                                   Collection<Long> ids) {
+        if (ids.isEmpty()) return Flux.empty();
+        return db.sql("SELECT " + keyColumn + " AS id FROM " + table
+                + " WHERE " + keyColumn + " = ANY(:ids) AND " + ownerColumn + " = :userId")
+            .bind("ids", ids.toArray(new Long[0]))
+            .bind("userId", userId)
+            .map(row -> ((Number) row.get("id")).longValue())
+            .all();
+    }
+
     /** Best-effort human label for a resource, used only for admin-UI display (never for authz decisions). */
     public Mono<String> fetchLabel(String table, String keyColumn, String column, Long id) {
         String sql = "SELECT " + column + " AS label FROM " + table + " WHERE " + keyColumn + " = :id";

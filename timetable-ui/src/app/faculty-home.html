@@ -29,8 +29,8 @@
 <ul class="faculty-list">
   @for (f of visibleFaculties(); track f.id) {
     <li class="faculty-list-item">
-      <a class="faculty-logo" [routerLink]="['/faculty', f.id]">
-        {{ f.abbreviation || f.name.slice(0, 2) }}
+      <a class="faculty-logo" [routerLink]="['/faculty', f.id]" [attr.aria-label]="f.name">
+        <app-avatar [image]="f.profileImage" [name]="f.abbreviation || f.name.slice(0, 2)" [size]="88" [emblem]="true" />
       </a>
       <div class="faculty-list-body">
         <h3 class="faculty-list-name">

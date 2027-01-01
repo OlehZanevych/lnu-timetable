@@ -81,6 +81,10 @@ const ARG_TYPES = {
   // Group invitation links (GroupInvitationSchema). `groupId` and `userId` are already above, from
   // the membership mutations these sit beside.
   ttlMinutes: 'Int!', invitationId: 'ID!',
+  // Uploaded images (ImageSchema). `size` is the one argument here that sits on a field of an
+  // object rather than on a root field: `profileImage { url(size: $size) }`.
+  size: 'Int', imageId: 'ID!', entityType: 'ImageEntityType!', entityId: 'ID!', role: 'ImageRole!',
+  scope: 'ImageScope!', unused: 'Boolean', olderThanMinutes: 'Int',
 };
 
 const NAME = `(${Object.keys(ARG_TYPES).join('|')})`;

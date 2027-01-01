@@ -3,9 +3,11 @@
     <div>
       <h2>Доступ</h2>
       <p class="muted">
+        @if (intro) { {{ intro }} } @else {
         Хто може редагувати {{ resourceLabel || resourceType }} і все, що йому підпорядковане.
         Рівень не слабшає донизу: «Редагування» на факультеті — це «Редагування» на кожній його
         кафедрі, освітній програмі, групі, плані, навантаженні та занятті.
+        }
       </p>
     </div>
   </div>
@@ -80,7 +82,7 @@
         <label>
           <span>Пошук користувача</span>
           <input type="text" [(ngModel)]="userQuery" name="userQuery"
-                 placeholder="прізвище або ел. пошта" (keyup.enter)="findUsers()" />
+                 [placeholder]="searchesByName() ? 'прізвище або ел. пошта' : 'повна адреса ел. пошти'" (keyup.enter)="findUsers()" />
         </label>
         <div class="actions">
           <button type="button" class="ghost" [disabled]="userSearchPending()" (click)="findUsers()">

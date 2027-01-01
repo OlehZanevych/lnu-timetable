@@ -21,6 +21,9 @@ import { TimetableConstraintList } from './timetable-constraint-list';
 import { RoomPage, RoomGroupPage, CoursePage, CombinedGroupPage } from './entity-pages';
 import { TimetableView } from './timetable-view';
 import { mutationError } from './wording';
+import { Avatar } from './avatar';
+import { ImageRef } from './images';
+import { ProfileImageEditor } from './profile-image';
 import { FormFields, formInput } from './form-input';
 
 /** One academic group of the faculty, with what the timetable tab's three filters need. */
@@ -65,6 +68,7 @@ interface Faculty {
   email: string;
   website: string;
   building?: { id: string; name: string; address?: string };
+  profileImage?: ImageRef | null;
 }
 
 const SECTIONS: SectionDef[] = [
@@ -110,7 +114,7 @@ const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbre
     RouterLink, FormsModule, SearchSelect,
     DepartmentList, DegreeProgramList, AcademicGroupList, RoomAssignmentList, FacultyTimetableList,
     TimetableConstraintList, TimetableView, RoomPage, RoomGroupPage, CoursePage, CombinedGroupPage,
-    ResourceAccessPanel, AccessGate
+    ResourceAccessPanel, AccessGate, Avatar, ProfileImageEditor
   ]
 })
 export class FacultyPage implements OnInit {
@@ -365,9 +369,11 @@ export class FacultyPage implements OnInit {
     return this.selectedProgId ? { degreeProgramId: this.selectedProgId } : {};
   }
 
-  private loadFaculty() {
-    const q = `query($id: ID!) { faculties { faculty(id: $id) { id name abbreviation phone email website building { id name address } } } }`;
-    this.gql.request(q, { id: this.facultyId }).subscribe({
+  loadFaculty() {
+    const q = `query($id: ID!, $size: Int) { faculties { faculty(id: $id) {
+      id name abbreviation phone email website building { id name address } profileImage { id url(size: $size) }
+    } } }`;
+    this.gql.request(q, { id: this.facultyId, size: 192 }).subscribe({
       next: (d: any) => this.faculty.set(d.faculties.faculty),
       error: (e) => this.error.set(e.message)
     });

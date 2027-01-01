@@ -10,7 +10,10 @@
   @if (auth.isAuthenticated()) {
     <div class="user-menu">
       @if (auth.currentUser(); as u) {
-        <span>{{ u.firstName }} {{ u.lastName }}</span>
+        <a class="user-menu-me" routerLink="/profile" title="Мій профіль">
+          <app-avatar [image]="u.profileImage" [name]="u.lastName + ' ' + u.firstName" [size]="32" />
+          <span>{{ u.firstName }} {{ u.lastName }}</span>
+        </a>
         @if (u.isAdmin) {
           <span class="admin-badge">АДМІН</span>
         }

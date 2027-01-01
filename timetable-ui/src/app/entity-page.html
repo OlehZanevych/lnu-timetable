@@ -34,6 +34,7 @@
   <table>
     <thead>
       <tr>
+        @if (m.image) { <th class="avatar-cell"></th> }
         @for (f of tableFields; track f.name) {
           <th [attr.aria-sort]="sort()?.field === f.name ? (sort()?.dir === 1 ? 'ascending' : 'descending') : null">
             <button type="button" class="th-sort" title="Сортувати за цим стовпцем" (click)="sortBy(f)">
@@ -47,6 +48,11 @@
     <tbody>
       @for (row of drawnRows(); track row.id) {
         <tr>
+          @if (m.image) {
+            <td class="avatar-cell">
+              <app-avatar [image]="row.profileImage" [name]="imageName(row)" [size]="32" [emblem]="m.image === 'FACULTY'" />
+            </td>
+          }
           @for (f of tableFields; track f.name) {
             <td>
               @let ref = refLink(row, f);
@@ -72,7 +78,7 @@
         </tr>
       } @empty {
         <tr>
-          <td [attr.colspan]="tableFields.length + 1" class="muted">
+          <td [attr.colspan]="tableFields.length + (m.image ? 2 : 1)" class="muted">
             @if (!loaded()) {
               Завантаження&hellip;
             } @else if (filteredToNothing()) {
@@ -102,6 +108,11 @@
 
       @if (error()) {
         <p class="error">{{ error() }}</p>
+      }
+
+      @if (m.image && editingRow(); as row) {
+        <app-profile-image [entityType]="m.image!" [entityId]="row.id" [image]="row.profileImage"
+                           [name]="imageName(row)" [canEdit]="true" (changed)="load()" />
       }
 
       <form (ngSubmit)="save()" class="entity-form">

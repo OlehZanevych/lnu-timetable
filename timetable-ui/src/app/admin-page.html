@@ -14,12 +14,17 @@
   <table>
     <thead>
       <tr>
-        <th>Ел. пошта</th><th>Ім'я</th><th>Прізвище</th><th>Особа</th><th>Тимч. пароль</th><th>Активний</th><th></th>
+        <th class="avatar-cell"></th><th>Ел. пошта</th><th>Ім'я</th><th>Прізвище</th><th>Особа</th><th>Тимч. пароль</th><th>Активний</th><th></th>
       </tr>
     </thead>
     <tbody>
       @for (u of users(); track u.id) {
         <tr>
+          <td class="avatar-cell">
+            <button type="button" class="avatar-button" [attr.aria-label]="'Фото: ' + u.lastName + ' ' + u.firstName" (click)="openPhoto(u)">
+              <app-avatar [image]="u.profileImage" [name]="u.lastName + ' ' + u.firstName" [size]="32" />
+            </button>
+          </td>
           <td>{{ u.email }}</td>
           <td>{{ u.firstName }}</td>
           <td>{{ u.lastName }}</td>
@@ -45,7 +50,7 @@
           </td>
         </tr>
       } @empty {
-        <tr><td colspan="7" class="muted">Користувачів ще немає.</td></tr>
+        <tr><td colspan="8" class="muted">Користувачів ще немає.</td></tr>
       }
     </tbody>
   </table>
@@ -245,5 +250,23 @@
   <div style="margin-top: 16px;">
     <app-resource-access [resourceType]="t.resourceType" [resourceId]="t.resourceId"
                          [resourceLabel]="t.label" />
+  </div>
+}
+
+<!-- ── Images ── -->
+
+<h3 class="hours-title" style="margin: 28px 0 10px;">Зображення</h3>
+<app-image-library scope="ALL" />
+
+@if (photoUser(); as u) {
+  <div class="modal-backdrop" (click)="openPhoto(null)">
+    <div class="modal modal-narrow" role="dialog" aria-modal="true" aria-label="Фото" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h3>{{ u.lastName }} {{ u.firstName }}</h3>
+        <button type="button" class="close" aria-label="Закрити" (click)="openPhoto(null)">&#x2715;</button>
+      </div>
+      <app-profile-image entityType="USER" [entityId]="u.id" [image]="u.profileImage" [name]="u.lastName + ' ' + u.firstName"
+                         [canEdit]="true" (changed)="reload()" />
+    </div>
   </div>
 }

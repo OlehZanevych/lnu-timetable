@@ -1,7 +1,10 @@
 package org.lnu.timetable.framework.schema;
 
 import graphql.schema.GraphQLCodeRegistry;
+import graphql.schema.GraphQLFieldDefinition;
 import graphql.schema.GraphQLObjectType;
+
+import java.util.List;
 
 /**
  * A slice of the API that is written by hand rather than generated from entity metadata.
@@ -42,6 +45,18 @@ public interface HandWrittenApi {
      * below may refer to them by {@code GraphQLTypeReference}.
      */
     default void buildTypes(SchemaTypeRegistry types) {
+    }
+
+    /**
+     * Fields this area adds to an object type somebody else built — {@code Faculty.profileImage} is
+     * declared by the image area, on a type generated from {@code Faculty}'s own annotations. Asked
+     * once per type, by name, after every type exists; the fetcher is bound in
+     * {@link #registerFetchers} like any other. The generated fetchers ignore a selected field they
+     * have no column for, and every row they return carries its {@code id}, which is all such a field
+     * has to start from.
+     */
+    default List<GraphQLFieldDefinition> fieldsOf(String typeName) {
+        return List.of();
     }
 
     /** Adds this area's root {@code Query} fields. */

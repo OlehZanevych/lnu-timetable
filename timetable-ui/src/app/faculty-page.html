@@ -3,6 +3,7 @@
 
 <div class="faculty-header">
   <a routerLink="/" class="back-link">&#x2190; Факультети</a>
+  @if (f?.profileImage) { <app-avatar [image]="f!.profileImage" [size]="56" [emblem]="true" /> }
   <div class="faculty-header-title">
     <div>
       <h2>{{ f?.name ?? '&#x2026;' }}</h2>
@@ -52,6 +53,10 @@
             }
           </div>
           <div class="card info-card">
+            @if (f.profileImage || canModifyFaculty()) {
+              <app-profile-image entityType="FACULTY" [entityId]="facultyId" [image]="f.profileImage"
+                                 [name]="f.abbreviation || f.name.slice(0, 2)" [canEdit]="canModifyFaculty()" (changed)="loadFaculty()" />
+            }
             <table class="info-table">
               <tbody>
                 <tr>

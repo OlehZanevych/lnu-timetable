@@ -15,6 +15,8 @@ import org.lnu.timetable.framework.metadata.PermissionTypeGraph;
 import org.lnu.timetable.framework.metadata.RelationMetadata;
 import org.lnu.timetable.framework.schema.DataFetcherProvider;
 import org.lnu.timetable.framework.schema.DynamicGraphQLSchemaBuilder;
+import org.lnu.timetable.media.ImageDataFetchers;
+import org.lnu.timetable.media.ImageSchema;
 import org.lnu.timetable.security.AccessModelSchema;
 import org.lnu.timetable.security.SelfServiceDataFetchers;
 import org.lnu.timetable.security.SelfServiceSchema;
@@ -46,7 +48,8 @@ class SchemaBuildTest {
                 new PeopleSchemaConfig(),
                 new SchedulingSchemaConfig()
             ),
-            noop, null, null, List.of(selfService(), new AccessModelSchema(new PermissionTypeGraph(registry)))
+            noop, null, null, List.of(selfService(), new AccessModelSchema(new PermissionTypeGraph(registry)),
+                new ImageSchema(new ImageDataFetchers(null, null, null, null, null)))
         );
         String sdl = new SchemaPrinter().print(schema);
         System.out.println(sdl);
@@ -107,6 +110,15 @@ class SchemaBuildTest {
         assertTrue(sdl.contains("isRoot: Boolean!"));
         assertTrue(sdl.contains("creatableResourceTypes: [String!]!"));
         assertTrue(sdl.contains("globalLevel: AccessLevel"));
+
+        // Uploaded images: a field added by one area to types built by two others — three generated
+        // from entities, two written by hand — which is the only thing of its kind in the schema.
+        for (String type : List.of("Faculty", "Lecturer", "Student", "User", "CurrentUser")) {
+            assertTrue(schema.getObjectType(type).getFieldDefinition("profileImage") != null);
+        }
+        assertTrue(schema.getObjectType("Department").getFieldDefinition("profileImage") == null);
+        assertTrue(sdl.contains("deleteUnusedImages("));
+        assertTrue(sdl.contains("role: ImageRole! = PROFILE"));
     }
 
     /**

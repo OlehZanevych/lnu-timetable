@@ -15,6 +15,9 @@ import { compareUk } from './sort';
 import { courseLabel } from './course-label';
 import { sectionNav } from './section-route';
 import { mutationError } from './wording';
+import { Avatar } from './avatar';
+import { ImageRef } from './images';
+import { ProfileImageEditor } from './profile-image';
 import { CountPipe } from './count-pipe';
 
 type LecturerSection = 'info' | 'classes' | 'timetable';
@@ -31,6 +34,7 @@ interface LecturerInfo {
   position?: string;
   academicDegree?: { id: string; name: string } | null;
   department?: { id: string; name: string; faculty?: { id: string; name: string } | null } | null;
+  profileImage?: ImageRef | null;
 }
 
 /** One `lecturer_workloads` row this lecturer carries, flattened for the table. */
@@ -73,7 +77,7 @@ interface ClassRow {
   selector: 'app-lecturer-page',
   templateUrl: './lecturer-page.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterLink, FormsModule, SearchSelect, DeptFacultySelect, TimetableView, CountPipe]
+  imports: [RouterLink, FormsModule, SearchSelect, DeptFacultySelect, TimetableView, CountPipe, Avatar, ProfileImageEditor]
 })
 export class LecturerDetailPage implements OnInit {
   private route = inject(ActivatedRoute);
@@ -167,10 +171,11 @@ export class LecturerDetailPage implements OnInit {
     return TEACHING_FORMAT_OPTIONS.find((o) => o.value === v)?.label ?? v;
   }
 
-  private load() {
+  load() {
     this.loading.set(true);
-    const q = `query($id: ID!) { lecturers { lecturer(id: $id) {
+    const q = `query($id: ID!, $size: Int) { lecturers { lecturer(id: $id) {
       id firstName middleName lastName email position
+      profileImage { id url(size: $size) }
       academicDegree { id name }
       department { id name faculty { id name } }
       workloads {
@@ -195,7 +200,7 @@ export class LecturerDetailPage implements OnInit {
       }
     } } }`;
 
-    this.gql.request(q, { id: this.lecturerId }).subscribe({
+    this.gql.request(q, { id: this.lecturerId, size: 192 }).subscribe({
       next: (d: any) => {
         const l = d.lecturers.lecturer;
         this.lecturer.set(l);

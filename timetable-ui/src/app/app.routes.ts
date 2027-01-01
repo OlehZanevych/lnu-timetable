@@ -75,6 +75,10 @@ const PAGE_ROUTES: Routes = [
   { path: 'join/:token', canActivate: [authGuard],
     loadComponent: () => import('./join-group-page').then((m) => m.JoinGroupPage) },
 
+  // «Мій профіль»: the account's own photo and the images it has uploaded.
+  { path: 'profile', canActivate: [authGuard],
+    loadComponent: () => import('./profile-page').then((m) => m.ProfilePage) },
+
   { path: '', pathMatch: 'full', component: FacultyHome, canActivate: [authGuard] },
 
   // Lazy for the same reason as the drill-down routes below, and with more effect than any of

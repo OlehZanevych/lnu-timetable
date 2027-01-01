@@ -1,0 +1,71 @@
+@if (scope() === 'ALL') {
+  <div class="card il-cleanup">
+    <p>
+      Зображення лишається на сервері й після того, як його замінили чи прибрали. Тут можна видалити
+      всі, які ніде не використовуються.
+    </p>
+    <form class="entity-form" (ngSubmit)="cleanUp()">
+      <label>
+        <span>Завантажені раніше, ніж годин тому</span>
+        <input type="number" min="0" step="1" [(ngModel)]="olderThanHours" name="olderThanHours" />
+      </label>
+      <div class="actions"><button type="submit" class="ghost danger">Видалити невикористані</button></div>
+    </form>
+  </div>
+}
+
+@if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+@if (notice()) { <p class="muted" aria-live="polite">{{ notice() }}</p> }
+
+@if (total() || unusedOnly()) {
+  <label class="ce-check">
+    <input type="checkbox" [ngModel]="unusedOnly()" (ngModelChange)="setUnusedOnly($event)" name="unusedOnly" />
+    Лише невикористані
+    <span class="muted">{{ imagesUk(total()) }}</span>
+  </label>
+}
+
+<ul class="il-grid">
+  @for (image of images(); track image.id) {
+    <li class="card">
+      <img [src]="image.url" alt="" loading="lazy" decoding="async" />
+      <div class="il-body">
+        <strong>{{ image.originalName || 'Без назви' }}</strong>
+        <span class="muted">{{ describe(image) }}</span>
+        <span class="muted">{{ date(image) }}</span>
+        @if (image.ownerName && !isMine(image)) { <span class="muted">Власник: {{ image.ownerName }}</span> }
+        @for (link of image.links; track $index) {
+          @let route = linkRoute(link);
+          @if (route) { <a class="ent-link" [routerLink]="route">{{ linkLabel(link) }}</a> }
+          @else { <span>{{ linkLabel(link) }}</span> }
+        } @empty { <span class="muted">Ніде не використовується</span> }
+      </div>
+      @let mayShare = may(image, 'MANAGE');
+      @let mayDelete = !image.isUsed && may(image, 'FULL');
+      @if (mayShare || mayDelete) {
+        <div class="il-actions">
+          @if (mayShare) { <button type="button" class="ghost" (click)="sharing.set(image)">Доступ</button> }
+          @if (mayDelete) { <button type="button" class="ghost danger" (click)="remove(image)">Видалити</button> }
+        </div>
+      }
+    </li>
+  }
+</ul>
+
+@if (loaded() && !images().length && !error()) {
+  <p class="muted">{{ unusedOnly() ? 'Невикористаних зображень немає.' : 'Завантажених зображень ще немає.' }}</p>
+}
+@if (hasMore()) { <button type="button" class="ghost" (click)="load(true)">Показати ще</button> }
+
+@if (sharing(); as image) {
+  <div class="modal-backdrop" (click)="sharing.set(null)">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Доступ до зображення" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h3>{{ image.originalName || 'Зображення' }}</h3>
+        <button type="button" class="close" aria-label="Закрити" (click)="sharing.set(null)">&#x2715;</button>
+      </div>
+      <app-resource-access resourceType="IMAGE" [resourceId]="image.id"
+        intro="Кому ще дозволено користуватися цим зображенням. «Редагування» — ставити його на сторінки, «Повний доступ» — також видаляти, «Керування доступом» — також ділитися ним. Власник має всі ці права завжди." />
+    </div>
+  </div>
+}

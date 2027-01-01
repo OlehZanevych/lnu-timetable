@@ -16,6 +16,10 @@
 # matter. Everything runs in a single transaction: either it all succeeds or
 # nothing changes.
 #
+# WARNING: two references are not foreign keys and are therefore NOT updated: permissions.resource_id
+# and image_links.entity_id. After a renumbering, grants and pictures point at whichever row now has
+# the old id. Use this only on a database that has neither beyond what data.sql seeds.
+#
 # WARNING: this changes primary key values in place. Anything outside the
 # database that stores these ids (caches, external references, etc.) will be
 # out of sync afterwards.

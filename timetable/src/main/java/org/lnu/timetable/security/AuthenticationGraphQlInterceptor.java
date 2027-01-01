@@ -53,62 +53,33 @@ public class AuthenticationGraphQlInterceptor implements WebGraphQlInterceptor {
     /** Response header naming the {@link AuthFailure}; also listed in {@code CorsFilter}'s exposed headers. */
     public static final String AUTH_ERROR_HEADER = "X-Auth-Error";
 
-    private final JwtService jwtService;
-    private final PermissionRepository permissionRepository;
+    private final TokenAuthenticator authenticator;
     private final PermissionService permissionService;
 
-    public AuthenticationGraphQlInterceptor(JwtService jwtService, PermissionRepository permissionRepository,
-                                            PermissionService permissionService) {
-        this.jwtService = jwtService;
-        this.permissionRepository = permissionRepository;
+    public AuthenticationGraphQlInterceptor(TokenAuthenticator authenticator, PermissionService permissionService) {
+        this.authenticator = authenticator;
         this.permissionService = permissionService;
     }
 
     @Override
     public Mono<WebGraphQlResponse> intercept(WebGraphQlRequest request, Chain chain) {
-        String token = bearerToken(request);
-
-        // No credentials offered at all: anonymous, and nothing to report.
-        if (token == null) {
+        return authenticator.authenticate(request.getHeaders().getFirst("Authorization")).flatMap(outcome -> {
+            if (outcome.failure() != null) {
+                return chain.next(request).map(response -> report(response, outcome.failure()));
+            }
+            Principal principal = outcome.principal();
+            if (principal != null) {
+                request.configureExecutionInput((executionInput, builder) ->
+                    builder.graphQLContext(ctx -> {
+                        ctx.put(Principal.class, principal);
+                        // One authorization state for the whole request: the caller's grants are loaded
+                        // once and the ancestry walked for one field is reused by every other field.
+                        // See PermissionEvaluator for why that matters on a page listing hundreds of rows.
+                        ctx.put(PermissionEvaluator.class, permissionService.newEvaluator(principal.userId()));
+                    }).build());
+            }
             return chain.next(request);
-        }
-
-        JwtService.TokenResult parsed = jwtService.parse(token);
-        if (!parsed.isValid()) {
-            return chain.next(request).map(response -> report(response, parsed.failure()));
-        }
-
-        // The token is good; the account behind it may still have been deleted or deactivated
-        // since it was issued, which is just as much a reason to send the client back to /login.
-        return loadPrincipal(parsed.userId())
-            .doOnNext(principal -> request.configureExecutionInput((executionInput, builder) ->
-                builder.graphQLContext(ctx -> {
-                    ctx.put(Principal.class, principal);
-                    // One authorization state for the whole request: the caller's grants are loaded
-                    // once and the ancestry walked for one field is reused by every other field.
-                    // See PermissionEvaluator for why that matters on a page listing hundreds of rows.
-                    ctx.put(PermissionEvaluator.class, permissionService.newEvaluator(principal.userId()));
-                }).build()))
-            .hasElement()
-            .flatMap(resolved -> resolved
-                ? chain.next(request)
-                : chain.next(request).map(response -> report(response, AuthFailure.ACCOUNT_DISABLED)));
-    }
-
-    private static String bearerToken(WebGraphQlRequest request) {
-        String header = request.getHeaders().getFirst("Authorization");
-        if (header == null || !header.startsWith("Bearer ")) {
-            return null;
-        }
-        String token = header.substring("Bearer ".length()).trim();
-        return token.isEmpty() ? null : token;
-    }
-
-    private Mono<Principal> loadPrincipal(Long userId) {
-        return permissionRepository.findUserById(userId)
-            .filter(PermissionRepository.UserRow::active)
-            .map(u -> new Principal(u.id(), u.email(), u.firstName(), u.lastName(), u.mustChangePassword(),
-                u.lecturerId(), u.studentId()));
+        });
     }
 
     /** Adds the failure to the response body and to its headers, leaving the executed result intact. */

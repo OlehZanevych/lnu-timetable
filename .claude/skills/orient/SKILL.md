@@ -36,7 +36,7 @@ POJOs in `domain/`; the four `*SchemaConfig` classes in `config/` declare the AP
 and the SQL are generated at startup from that metadata by `framework/`. Adding an entity means
 adding a POJO and a `configure<Entity>` method — nothing else. When asked to add or change an
 endpoint, work through the config, never by writing a controller. The exceptions — `GlobalProperty`,
-the auth surface, self-service registration, group invitation links — are hand-written GraphQL, and a
+the auth surface, self-service registration, group invitation links, uploaded images — are hand-written GraphQL, and a
 new one is a `HandWrittenApi` bean rather than an edit to the schema builder.
 
 **The client has two architectures side by side.** Generic metadata-driven CRUD tables
@@ -54,7 +54,7 @@ work actually happens. Know which half you are in before changing anything.
 - **Authorization is entity-scoped and cascading**, at three ordered levels: `EDIT` < `FULL` <
   `MANAGE`. A grant names one resource (or `GLOBAL`) and covers everything below it via
   `@PermissionParent`/`@PermissionJoinParent` — and every entity must declare one of those or
-  `@PermissionRoot`, or the service refuses to start. Create/update need `EDIT`, delete needs
+  `@PermissionRoot` or `@PermissionOwner`, or the service refuses to start. Create/update need `EDIT`, delete needs
   `FULL`, delegation needs `MANAGE`. A write that changes a permission-bearing relationship is
   checked three times, not once — on the row as it stands, on the row the write would produce, and
   on every authority-bearing scope it attaches the row to — so changing mutation code means reading
@@ -93,6 +93,7 @@ grep -n "^## \|^### " timetable-ui/README.md
 | The desktop generator, its C++ search, or its study | `timetable-generator/README.md`; `ALGORITHM.md` beside it for the formal method, `STUDY.md` for the measurements, `WRITING.md` before writing any of it up |
 | Workload generation | `timetable-ui/WORKLOAD-GENERATION.md`, and `scripts/workload-bench/README.md` for the measurements |
 | A printable form | the matching `timetable-ui/*-PDF.md` |
+| Uploaded images: emblems, photos, the optimiser, their storage | `timetable/README.md` → *Images*; then `timetable-ui/README.md` → *Pictures* |
 | Performance, batching, N+1 | `timetable/README.md` → *Avoiding N+1 queries* |
 | Deploying it, keeping it running, the update job | `scripts/deploy/README.md` |
 

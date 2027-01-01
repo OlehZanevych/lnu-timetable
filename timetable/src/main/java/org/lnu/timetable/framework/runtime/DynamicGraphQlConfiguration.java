@@ -9,6 +9,7 @@ import org.lnu.timetable.security.AuthDataFetchers;
 import org.lnu.timetable.security.AuthorizingDataFetcherProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.graphql.execution.DataFetcherExceptionResolver;
 import org.springframework.graphql.execution.GraphQlSource;
 
 import java.util.List;
@@ -45,10 +46,16 @@ public class DynamicGraphQlConfiguration {
                                        DynamicDataFetchers fetchers,
                                        AuthorizingDataFetcherProvider authorizingFetchers,
                                        AuthDataFetchers authDataFetchers,
-                                       List<HandWrittenApi> handWrittenApis) {
+                                       List<HandWrittenApi> handWrittenApis,
+                                       List<DataFetcherExceptionResolver> exceptionResolvers) {
         GraphQLSchema schema = schemaBuilder.buildSchema(configs, authorizingFetchers, fetchers, authDataFetchers,
             handWrittenApis);
-        GraphQL graphQl = GraphQL.newGraphQL(schema).build();
+        // Building GraphQL by hand skips what Spring's own GraphQlSource.Builder would have done, and
+        // this is the part that matters: without it no DataFetcherExceptionResolver is ever asked, so a
+        // refusal carries no code and any other failure sends its message — SQL included — to the caller.
+        GraphQL graphQl = GraphQL.newGraphQL(schema)
+            .defaultDataFetcherExceptionHandler(DataFetcherExceptionResolver.createExceptionHandler(exceptionResolvers))
+            .build();
 
         return new GraphQlSource() {
             @Override

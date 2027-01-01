@@ -6,6 +6,8 @@ import { SearchSelect, Option } from './search-select';
 import { AuthService } from './auth.service';
 import { AccessLevel, allows, maxLevel } from './access-level';
 import { mutationError } from './wording';
+import { Avatar } from './avatar';
+import { ImageRef } from './images';
 import { FormFields, formInput } from './form-input';
 
 interface Faculty {
@@ -16,6 +18,7 @@ interface Faculty {
   phone: string;
   email: string;
   website: string;
+  profileImage?: ImageRef | null;
 }
 
 const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbreviation', 'email', 'phone', 'website', 'buildingId'] };
@@ -24,7 +27,7 @@ const FIELDS: FormFields = { required: { name: 'Назва' }, optional: ['abbre
   selector: 'app-faculty-home',
   templateUrl: './faculty-home.html',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [RouterLink, FormsModule, SearchSelect]
+  imports: [RouterLink, FormsModule, SearchSelect, Avatar]
 })
 export class FacultyHome {
   private gql = inject(GraphqlService);
@@ -99,8 +102,10 @@ export class FacultyHome {
   }
 
   private loadFaculties() {
-    const q = `query($limit: Int!) { faculties { facultyConnection(limit: $limit) { nodes { id name abbreviation building { id address } phone email website } } } }`;
-    this.gql.request(q, { limit: 100 }).subscribe({
+    const q = `query($limit: Int!, $size: Int) { faculties { facultyConnection(limit: $limit) { nodes {
+      id name abbreviation building { id address } phone email website profileImage { id url(size: $size) }
+    } } } }`;
+    this.gql.request(q, { limit: 100, size: 192 }).subscribe({
       next: (d: any) => {
         const list = d.faculties.facultyConnection.nodes;
         this.faculties.set(list);

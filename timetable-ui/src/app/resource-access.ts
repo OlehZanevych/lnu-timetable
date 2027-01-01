@@ -52,9 +52,18 @@ export class ResourceAccessPanel implements OnChanges {
   /** Shown above the table, e.g. «Факультет прикладної математики та інформатики». */
   @Input() resourceLabel = '';
 
+  /** Replaces the paragraph under the heading, for a resource nothing is subordinate to. */
+  @Input() intro = '';
+
   private gql = inject(GraphqlService);
   private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
+
+  /**
+   * Whether the account directory may be searched by part of a name. Somebody who can delegate
+   * nothing but an image of their own gets an answer only to a whole e-mail address.
+   */
+  searchesByName = computed(() => this.auth.isAdmin() || this.auth.canDelegate());
 
   readonly levels = ACCESS_LEVELS;
   readonly levelLabels = ACCESS_LEVEL_LABELS;
